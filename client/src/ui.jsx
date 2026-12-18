@@ -5,6 +5,7 @@ export function Shell({ children }) {
   const { session, setRole, setActor, identity } = useSession();
   const { go, path } = useRoute();
   const meta = useMeta();
+  const homeownerScreen = session.role === 'homeowner' || path.startsWith('/h/');
 
   return (
     <>
@@ -23,9 +24,15 @@ export function Shell({ children }) {
           <button type="button" className={path === '/' ? 'on' : ''} onClick={() => go('/')}>
             Packets
           </button>
-          <button type="button" className={path === '/bridge' ? 'on' : ''} onClick={() => go('/bridge')}>
-            CRM bridge
-          </button>
+          {homeownerScreen
+            ? null
+            : [
+                ['/bridge', 'CRM bridge'],
+              ].map(([href, label]) => (
+                <button key={href} type="button" className={path === href ? 'on' : ''} onClick={() => go(href)}>
+                  {label}
+                </button>
+              ))}
         </nav>
       </header>
       <div className="rolebar">

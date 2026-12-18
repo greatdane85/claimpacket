@@ -29,7 +29,10 @@ export function BridgePage() {
   const [form, setForm] = useState({ outbound_url: '', outbound_enabled: false, inbound_secret: '' });
 
   useEffect(() => {
-    if (session.role !== 'contractor') return undefined;
+    if (session.role !== 'contractor') {
+      go('/');
+      return undefined;
+    }
     let live = true;
     api('/api/bridge', { session }).then(
       (result) => {
@@ -51,16 +54,7 @@ export function BridgePage() {
   }, [session.role, session.actor]);
 
   if (session.role !== 'contractor') {
-    return (
-      <section className="page-head">
-        <p className="kicker">CRM bridge</p>
-        <h1>The bridge sits in the contractor workspace.</h1>
-        <p className="lede">Switch the role to Contractor to copy the webhook, send a test, and read the extension install steps.</p>
-        <button className="btn btn-primary" type="button" onClick={() => go('/')}>
-          Back to packets
-        </button>
-      </section>
-    );
+    return <p className="muted">Opening packets…</p>;
   }
 
   const origin = window.location.origin;

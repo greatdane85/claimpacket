@@ -38,7 +38,10 @@ export function PrintPage({ id }) {
           Back to packet
         </button>
       </div>
-      <SummaryBody detail={detail} />
+      <SummaryBody
+        detail={detail}
+        showInternals={session.role === 'contractor' && !new URLSearchParams(window.location.search).has('plain')}
+      />
     </article>
   );
 }

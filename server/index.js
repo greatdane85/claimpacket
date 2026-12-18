@@ -9,8 +9,16 @@ import {
   CARRIER_RESPONSES,
   CHECKLIST,
   CHECK_STATUS,
+  COMPARISON_DISCLAIMER,
+  CORRESPONDENCE_CHANNELS,
+  CORRESPONDENCE_DIRECTIONS,
   DOC_KINDS,
+  FIELD_DOC_KINDS,
   HARD_RULE,
+  HOMEOWNER_UPLOAD_KINDS,
+  INSURANCE_DOC_KINDS,
+  ITEL_AVAILABILITY,
+  MATERIALS_NOTE,
   MILESTONES,
   PACKET_DISCLAIMER,
   PHOTO_TAGS,
@@ -19,6 +27,10 @@ import {
   ROLE_DOC_KINDS,
   ROLE_IDS,
   ROLES,
+  SCOPE_FLAGS,
+  SHINGLE_EXPOSURES,
+  SHINGLE_LENGTHS,
+  SHINGLE_TYPES,
   STATE_IDS,
   STATES,
   guideFor,
@@ -28,6 +40,7 @@ import {
   stateName,
 } from './copy.js';
 import {
+  addCorrespondence,
   addDocument,
   addNote,
   addPhoto,
@@ -49,13 +62,17 @@ import {
   manifest,
   openDb,
   packetDetail,
+  readComparison,
   recordWebhook,
+  saveComparison,
+  saveMaterials,
   setMilestone,
   setSetting,
   updateChecklist,
   updatePacket,
   uploadDir,
 } from './db.js';
+import { applyParsed, extractPdfText, parseByKind } from './extract.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 8787);
@@ -70,6 +87,8 @@ class HttpError extends Error {
 
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const DOC_EXT = new Set([...IMAGE_EXT, '.pdf', '.esx', '.txt', '.csv', '.doc', '.docx', '.xls', '.xlsx', '.zip']);
+const EXTRACTABLE_KINDS = new Set(['eagleview', 'hover', 'roofr', 'measurement_report', 'estimate', 'carrier_estimate']);
+const RECORD_ROLES = new Set(['contractor', 'homeowner', 'public_adjuster']);
 
 function clean(value, max) {
   return String(value ?? '').replace(/[\u0000\r\n]+/g, ' ').trim().slice(0, max);
@@ -88,9 +107,9 @@ function requireState(value) {
   throw new HttpError(400, 'State must be TX, FL, MS, LA, or AL.');
 }
 
-function requireDate(value) {
+function requireDate(value, label = 'Date of loss') {
   const date = clean(value, 32).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, 'Date of loss must be YYYY-MM-DD.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, `${label} must be YYYY-MM-DD.`);
   const parsed = new Date(`${date}T00:00:00Z`);
   if (Number.isNaN(parsed.getTime())) throw new HttpError(400, 'Date of loss is not a real date.');
   return date;
@@ -307,6 +326,18 @@ export function createApp(db) {
       photo_tags: PHOTO_TAGS,
       doc_kinds: DOC_KINDS,
       role_doc_kinds: ROLE_DOC_KINDS,
+      field_doc_kinds: FIELD_DOC_KINDS,
+      insurance_doc_kinds: INSURANCE_DOC_KINDS,
+      homeowner_upload_kinds: HOMEOWNER_UPLOAD_KINDS,
+      correspondence_channels: CORRESPONDENCE_CHANNELS,
+      correspondence_directions: CORRESPONDENCE_DIRECTIONS,
+      scope_flags: SCOPE_FLAGS,
+      comparison_disclaimer: COMPARISON_DISCLAIMER,
+      itel_availability: ITEL_AVAILABILITY,
+      shingle_exposures: SHINGLE_EXPOSURES,
+      shingle_lengths: SHINGLE_LENGTHS,
+      shingle_types: SHINGLE_TYPES,
+      materials_note: MATERIALS_NOTE,
     });
   });
 
@@ -450,14 +481,75 @@ export function createApp(db) {
       fs.unlink(req.file.path, () => {});
       throw new HttpError(400, 'Upload a PDF, ESX, image, spreadsheet, or text file.');
     }
-    const detail = addDocument(
+    const original = path.basename(req.file.originalname || req.file.filename).slice(0, 180);
+    let detail = addDocument(db, row.id, { stored_name: req.file.filename, original_name: original }, kind, actor);
+    if (ext === '.pdf' && EXTRACTABLE_KINDS.has(kind)) {
+      try {
+        const text = await extractPdfText(fs.readFileSync(req.file.path));
+        const parsed = parseByKind(kind, text);
+        const applied = applyParsed(readComparison(db, row.id), kind, parsed, original);
+        if (applied.changed) {
+          detail = saveComparison(db, row.id, applied.comparison, actor, {
+            reason: `Figures auto-pulled from ${original}.`,
+          });
+        }
+      } catch (error) {
+        console.error('PDF text extraction failed', error instanceof Error ? error.message : error);
+      }
+    }
+    res.status(201).json(present(req, detail));
+  }));
+
+  app.post('/api/packets/:id/correspondence', wrap(async (req, res) => {
+    const { actor, row } = loadReadable(db, req, req.params.id);
+    if (!RECORD_ROLES.has(actor.role)) {
+      throw new HttpError(403, 'Correspondence is logged from the contractor, homeowner, or public adjuster workspace.');
+    }
+    if (PRO_ROLES.includes(actor.role)) assertAppraiserReady(db, actor, row.id);
+    const occurred = requireDate(req.body?.occurred_on, 'Correspondence date');
+    const channel = clean(req.body?.channel, 20);
+    if (!CORRESPONDENCE_CHANNELS.some((item) => item.id === channel)) throw new HttpError(400, 'Choose Email, Letter, Portal, or Phone.');
+    const direction = clean(req.body?.direction, 40);
+    if (!CORRESPONDENCE_DIRECTIONS.some((item) => item.id === direction)) throw new HttpError(400, 'Choose who sent the message.');
+    const sender = clean(req.body?.sender, 120);
+    const subject = clean(req.body?.subject, 180);
+    const body = cleanMultiline(req.body?.body, 8000);
+    if (!sender || !subject || !body) throw new HttpError(400, 'Enter the sender, subject, and message.');
+    const detail = addCorrespondence(db, row.id, { occurred_on: occurred, channel, direction, sender, subject, body }, actor);
+    res.status(201).json(present(req, detail));
+  }));
+
+  app.put('/api/packets/:id/comparison', wrap(async (req, res) => {
+    const { actor, row } = loadReadable(db, req, req.params.id);
+    if (!RECORD_ROLES.has(actor.role)) {
+      throw new HttpError(403, 'Comparison figures are edited from the contractor, homeowner, or public adjuster workspace.');
+    }
+    if (PRO_ROLES.includes(actor.role)) assertAppraiserReady(db, actor, row.id);
+    const detail = saveComparison(db, row.id, req.body || {}, actor, { reason: 'Comparison figures updated.' });
+    res.json(present(req, detail));
+  }));
+
+  app.put('/api/packets/:id/materials', wrap(async (req, res) => {
+    const { actor, row } = loadReadable(db, req, req.params.id);
+    if (actor.role !== 'contractor') {
+      throw new HttpError(403, 'Shingle measurements and ITEL fields are recorded on the contractor inspection.');
+    }
+    const body = req.body || {};
+    const availability = clean(body.itel_availability, 40);
+    const detail = saveMaterials(
       db,
       row.id,
-      { stored_name: req.file.filename, original_name: path.basename(req.file.originalname || req.file.filename).slice(0, 180) },
-      kind,
+      {
+        itel_report_number: clean(body.itel_report_number, 80),
+        itel_product: clean(body.itel_product, 180),
+        itel_availability: availability,
+        shingle_exposure: clean(body.shingle_exposure, 40),
+        shingle_length: clean(body.shingle_length, 40),
+        shingle_type: clean(body.shingle_type, 120),
+      },
       actor
     );
-    res.status(201).json(present(req, detail));
+    res.json(present(req, detail));
   }));
 
   app.get('/api/files/:kind/:fileId', wrap(async (req, res) => {

@@ -5,9 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
   CHECKLIST,
+  COMPARISON_DISCLAIMER,
+  CORRESPONDENCE_CHANNELS,
+  CORRESPONDENCE_DIRECTIONS,
   DIRECTORY_SORT_NOTE,
   DOC_KINDS,
   FLORIDA_DISCLOSURE,
+  ITEL_AVAILABILITY,
   LOUISIANA_PA_NOTE,
   PACKET_DISCLAIMER,
   SAMPLE_LISTING,
@@ -18,6 +22,7 @@ import {
   roleShort,
   stateName,
 } from './copy.js';
+import { comparisonDeltas, emptyComparison, normalizeComparison } from './extract.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -39,6 +44,7 @@ export function openDb() {
   migrate(db);
   const n = db.prepare('SELECT COUNT(*) AS n FROM packets').get().n;
   if (n === 0) seed(db);
+  ensureSampleExtras(db);
   return db;
 }
 
@@ -149,6 +155,37 @@ function migrate(db) {
       detail TEXT,
       payload TEXT,
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS correspondence (
+      id TEXT PRIMARY KEY,
+      packet_id TEXT NOT NULL,
+      occurred_on TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      sender TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_by_role TEXT,
+      created_by_name TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (packet_id) REFERENCES packets(id)
+    );
+    CREATE TABLE IF NOT EXISTS comparisons (
+      packet_id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (packet_id) REFERENCES packets(id)
+    );
+    CREATE TABLE IF NOT EXISTS materials (
+      packet_id TEXT PRIMARY KEY,
+      itel_report_number TEXT,
+      itel_product TEXT,
+      itel_availability TEXT,
+      shingle_exposure TEXT,
+      shingle_length TEXT,
+      shingle_type TEXT,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (packet_id) REFERENCES packets(id)
     );
   `);
 }
@@ -373,6 +410,7 @@ export function packetDetail(db, idOrShort) {
       summary: a.summary,
       created_at: a.created_at,
     }));
+  const comparison = readComparison(db, row.id);
   return {
     packet,
     checklist,
@@ -380,6 +418,11 @@ export function packetDetail(db, idOrShort) {
     documents,
     authorizations,
     activity,
+    comparison,
+    deltas: comparisonDeltas(comparison),
+    comparison_disclaimer: COMPARISON_DISCLAIMER,
+    correspondence: listCorrespondence(db, row.id),
+    materials: readMaterials(db, row.id),
     guide: guideFor(row.state),
     disclaimer: PACKET_DISCLAIMER,
   };
@@ -581,6 +624,137 @@ export function addDocument(db, packetId, file, kind, actor) {
   ).run(docId, packetId, kind, file.stored_name, file.original_name, actor.role, actor.name, stamp);
   touch(db, packetId, stamp);
   log(db, packetId, actor, `File uploaded · ${DOC_KINDS[kind] || kind}: ${file.original_name}.`, stamp);
+  return packetDetail(db, packetId);
+}
+
+function optionLabel(list, id) {
+  return list.find((item) => item.id === id)?.label || id || '';
+}
+
+export function readComparison(db, packetId) {
+  const row = db.prepare('SELECT data FROM comparisons WHERE packet_id = ?').get(packetId);
+  if (!row) return emptyComparison();
+  try {
+    return normalizeComparison(JSON.parse(row.data));
+  } catch {
+    return emptyComparison();
+  }
+}
+
+export function saveComparison(db, packetId, raw, actor, { reason } = {}) {
+  const data = normalizeComparison(raw);
+  const stamp = nowIso();
+  db.prepare(
+    `INSERT INTO comparisons (packet_id, data, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(packet_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
+  ).run(packetId, JSON.stringify(data), stamp);
+  touch(db, packetId, stamp);
+  log(db, packetId, actor, reason || 'Comparison figures updated.', stamp);
+  return packetDetail(db, packetId);
+}
+
+function listCorrespondence(db, packetId) {
+  return db
+    .prepare('SELECT * FROM correspondence WHERE packet_id = ? ORDER BY occurred_on DESC, created_at DESC')
+    .all(packetId)
+    .map((row) => ({
+      id: row.id,
+      occurred_on: row.occurred_on,
+      channel: row.channel,
+      channel_label: optionLabel(CORRESPONDENCE_CHANNELS, row.channel),
+      direction: row.direction,
+      direction_label: optionLabel(CORRESPONDENCE_DIRECTIONS, row.direction),
+      sender: row.sender,
+      subject: row.subject,
+      body: row.body,
+      created_by_role: row.created_by_role,
+      created_by_name: row.created_by_name,
+      created_at: row.created_at,
+    }));
+}
+
+export function addCorrespondence(db, packetId, fields, actor) {
+  const stamp = nowIso();
+  db.prepare(
+    `INSERT INTO correspondence (
+      id, packet_id, occurred_on, channel, direction, sender, subject, body, created_by_role, created_by_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id('cor'),
+    packetId,
+    fields.occurred_on,
+    fields.channel,
+    fields.direction,
+    fields.sender,
+    fields.subject,
+    fields.body,
+    actor.role,
+    actor.name,
+    stamp
+  );
+  touch(db, packetId, stamp);
+  log(db, packetId, actor, `Correspondence logged · ${fields.occurred_on} ${fields.channel}: ${fields.subject}.`, stamp);
+  return packetDetail(db, packetId);
+}
+
+function emptyMaterials() {
+  return {
+    itel_report_number: '',
+    itel_product: '',
+    itel_availability: '',
+    itel_availability_label: '',
+    shingle_exposure: '',
+    shingle_length: '',
+    shingle_type: '',
+    updated_at: '',
+  };
+}
+
+function shapeMaterials(row) {
+  if (!row) return emptyMaterials();
+  return {
+    itel_report_number: row.itel_report_number || '',
+    itel_product: row.itel_product || '',
+    itel_availability: row.itel_availability || '',
+    itel_availability_label: optionLabel(ITEL_AVAILABILITY, row.itel_availability),
+    shingle_exposure: row.shingle_exposure || '',
+    shingle_length: row.shingle_length || '',
+    shingle_type: row.shingle_type || '',
+    updated_at: row.updated_at || '',
+  };
+}
+
+export function readMaterials(db, packetId) {
+  return shapeMaterials(db.prepare('SELECT * FROM materials WHERE packet_id = ?').get(packetId));
+}
+
+export function saveMaterials(db, packetId, fields, actor) {
+  const stamp = nowIso();
+  const availability = ITEL_AVAILABILITY.some((item) => item.id === fields.itel_availability) ? fields.itel_availability : '';
+  db.prepare(
+    `INSERT INTO materials (
+      packet_id, itel_report_number, itel_product, itel_availability, shingle_exposure, shingle_length, shingle_type, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(packet_id) DO UPDATE SET
+      itel_report_number = excluded.itel_report_number,
+      itel_product = excluded.itel_product,
+      itel_availability = excluded.itel_availability,
+      shingle_exposure = excluded.shingle_exposure,
+      shingle_length = excluded.shingle_length,
+      shingle_type = excluded.shingle_type,
+      updated_at = excluded.updated_at`
+  ).run(
+    packetId,
+    fields.itel_report_number || '',
+    fields.itel_product || '',
+    availability,
+    fields.shingle_exposure || '',
+    fields.shingle_length || '',
+    fields.shingle_type || '',
+    stamp
+  );
+  touch(db, packetId, stamp);
+  log(db, packetId, actor, 'Shingle measurements and ITEL fields updated.', stamp);
   return packetDetail(db, packetId);
 }
 
@@ -802,6 +976,10 @@ export function listWebhookEvents(db) {
       detail: row.detail,
       created_at: row.created_at,
     }));
+}
+
+export function buildTextPdf(lines) {
+  return buildPdf(lines);
 }
 
 function buildPdf(lines) {
@@ -1133,4 +1311,535 @@ function grantSeed(db, packetId, professionalId, at) {
   log(db, packetId, homeowner, `Homeowner granted read-only packet access to ${pro.firm} · ${pro.contact_name} (${roleShort(pro.role)}).`, at);
   db.prepare('UPDATE packets SET milestone = ?, updated_at = ? WHERE id = ?').run('pro_authorized', at, packetId);
   log(db, packetId, homeowner, 'Milestone changed from the contractor stage to Pro Authorized because the homeowner granted access.', at);
+}
+
+const ON = { drip_edge: true, ice_water: true, starter: true, ridge_cap: true, steep_high: true, overhead_profit: true };
+
+function measurementLines(block) {
+  const area = Math.round(Number(block.squares) * 100);
+  return [
+    'SAMPLE DOCUMENT — demo measurement file',
+    `${block.report_label} report`,
+    `Total Roof Area: ${area.toLocaleString('en-US')} sq ft`,
+    `Squares: ${block.squares}`,
+    `Predominant Pitch: ${block.pitch}`,
+    `Ridge: ${block.ridge_lf} ft`,
+    `Hip: ${block.hip_lf} ft`,
+    `Valley: ${block.valley_lf} ft`,
+    `Eave: ${block.eave_lf} ft`,
+    `Rake: ${block.rake_lf} ft`,
+    `Waste: ${block.waste_pct}%`,
+  ];
+}
+
+function flagLines(flags) {
+  const rows = [
+    ['Drip Edge', flags.drip_edge],
+    ['Ice & Water', flags.ice_water],
+    ['Starter', flags.starter],
+    ['Ridge Cap', flags.ridge_cap],
+    ['Steep/High', flags.steep_high],
+    ['O&P', flags.overhead_profit],
+  ];
+  return rows.filter((row) => row[1] === true || row[1] === false).map((row) => `${row[0]}: ${row[1] ? 'Included' : 'Not included'}`);
+}
+
+function moneyLine(label, value) {
+  const formatted = Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${label}: $${formatted}`;
+}
+
+function contractorLines(block) {
+  return [
+    'SAMPLE DOCUMENT — demo contractor estimate',
+    'Contractor Estimate',
+    moneyLine('Total RCV', block.rcv),
+    `Roof Squares: ${block.squares}`,
+    `Waste: ${block.waste_pct}%`,
+    ...flagLines(block.flags),
+  ];
+}
+
+function carrierLines(block) {
+  return [
+    'SAMPLE DOCUMENT — demo carrier estimate',
+    'Carrier Estimate / Scope',
+    moneyLine('Carrier RCV', block.rcv),
+    moneyLine('Carrier ACV', block.acv),
+    moneyLine('Deductible', block.deductible),
+    moneyLine('Recoverable Depreciation', block.recoverable_depreciation),
+    moneyLine('Non-Recoverable Depreciation', block.non_recoverable_depreciation),
+    `Squares Allowed: ${block.squares}`,
+    ...flagLines(block.flags),
+  ];
+}
+
+function ensureSampleExtras(db) {
+  const dir = uploadDir();
+  const samples = samplePacketExtras();
+  for (const spec of samples) {
+    const packet = db.prepare('SELECT id FROM packets WHERE id = ?').get(spec.id);
+    if (!packet) continue;
+    let added = false;
+    if (!db.prepare('SELECT packet_id FROM comparisons WHERE packet_id = ?').get(spec.id)) {
+      db.prepare('INSERT INTO comparisons (packet_id, data, updated_at) VALUES (?, ?, ?)').run(
+        spec.id,
+        JSON.stringify(normalizeComparison(spec.comparison)),
+        spec.stamp
+      );
+      if (spec.rewrite) {
+        const row = db.prepare('SELECT stored_name FROM documents WHERE packet_id = ? AND original_name = ?').get(spec.id, spec.rewrite.name);
+        if (row) fs.writeFileSync(path.join(dir, path.basename(row.stored_name)), buildPdf(spec.rewrite.lines));
+      }
+      added = true;
+    }
+    if (!db.prepare('SELECT packet_id FROM materials WHERE packet_id = ?').get(spec.id)) {
+      const material = spec.materials;
+      db.prepare(
+        `INSERT INTO materials (
+          packet_id, itel_report_number, itel_product, itel_availability, shingle_exposure, shingle_length, shingle_type, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        spec.id,
+        material.itel_report_number,
+        material.itel_product,
+        material.itel_availability,
+        material.shingle_exposure,
+        material.shingle_length,
+        material.shingle_type,
+        spec.stamp
+      );
+      added = true;
+    }
+    if (db.prepare('SELECT COUNT(*) AS n FROM correspondence WHERE packet_id = ?').get(spec.id).n === 0) {
+      const insert = db.prepare(
+        `INSERT INTO correspondence (
+          id, packet_id, occurred_on, channel, direction, sender, subject, body, created_by_role, created_by_name, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'contractor', 'Alex Ruiz (demo)', ?)`
+      );
+      for (const entry of spec.letters) {
+        insert.run(id('cor'), spec.id, entry.occurred_on, entry.channel, entry.direction, entry.sender, entry.subject, entry.body, entry.at);
+      }
+      added = true;
+    }
+    for (const file of spec.files) {
+      if (db.prepare('SELECT id FROM documents WHERE packet_id = ? AND original_name = ?').get(spec.id, file.name)) continue;
+      const full = path.join(dir, file.stored);
+      if (!fs.existsSync(full)) fs.writeFileSync(full, buildPdf(file.lines));
+      db.prepare(
+        `INSERT INTO documents (id, packet_id, kind, stored_name, original_name, uploaded_by_role, uploaded_by_name, created_at)
+         VALUES (?, ?, ?, ?, ?, 'contractor', 'Alex Ruiz (demo)', ?)`
+      ).run(id('doc'), spec.id, file.kind, file.stored, file.name, file.at);
+      added = true;
+    }
+    if (added) {
+      log(
+        db,
+        spec.id,
+        { role: 'system', name: 'ClaimPacket sample data' },
+        'Sample insurance documents, carrier correspondence, comparison figures, and shingle measurements are on this packet. Demo data.',
+        spec.stamp
+      );
+    }
+  }
+}
+
+function samplePacketExtras() {
+  const txMeasure = {
+    source: 'SAMPLE EagleView — 1842 Westheimer.pdf',
+    auto: true,
+    report_label: 'EagleView',
+    squares: 28.4,
+    pitch: '6/12',
+    ridge_lf: 42,
+    hip_lf: 64,
+    valley_lf: 18,
+    eave_lf: 156,
+    rake_lf: 88,
+    waste_pct: 12,
+  };
+  const txContractor = {
+    source: 'SAMPLE contractor estimate — Westheimer.pdf',
+    auto: true,
+    rcv: 16840,
+    squares: 28.4,
+    waste_pct: 15,
+    flags: { ...ON },
+  };
+  const txCarrier = {
+    source: 'SAMPLE carrier estimate — Hartwell.pdf',
+    auto: true,
+    rcv: 11250,
+    acv: 8900,
+    deductible: 1500,
+    recoverable_depreciation: 2350,
+    non_recoverable_depreciation: 0,
+    squares: 21.7,
+    flags: { drip_edge: true, ice_water: false, starter: true, ridge_cap: true, steep_high: false, overhead_profit: false },
+  };
+  const laMeasure = {
+    source: 'SAMPLE Hover report — 906 Bordeaux.pdf',
+    auto: true,
+    report_label: 'Hover',
+    squares: 42.6,
+    pitch: '7/12',
+    ridge_lf: 186,
+    hip_lf: 74,
+    valley_lf: 41,
+    eave_lf: 210,
+    rake_lf: 96,
+    waste_pct: 14,
+  };
+  const laContractor = {
+    source: 'SAMPLE contractor estimate — Bordeaux.pdf',
+    auto: true,
+    rcv: 24680,
+    squares: 42.6,
+    waste_pct: 17,
+    flags: { ...ON, steep_high: false },
+  };
+  const laCarrier = {
+    source: 'SAMPLE carrier estimate — Parish Harbor.pdf',
+    auto: true,
+    rcv: 18420,
+    acv: 12110,
+    deductible: 2500,
+    recoverable_depreciation: 3810,
+    non_recoverable_depreciation: 0,
+    squares: 36.1,
+    flags: { drip_edge: true, ice_water: false, starter: true, ridge_cap: true, steep_high: false, overhead_profit: false },
+  };
+  const flMeasure = {
+    source: 'SAMPLE EagleView — 4418 W Bay Court.pdf',
+    auto: true,
+    report_label: 'EagleView',
+    squares: 31.2,
+    pitch: '5/12',
+    ridge_lf: 58,
+    hip_lf: 92,
+    valley_lf: 22,
+    eave_lf: 168,
+    rake_lf: 70,
+    waste_pct: 10,
+  };
+  const flContractor = {
+    source: 'SAMPLE contractor estimate — Bay Court.pdf',
+    auto: true,
+    rcv: 14275,
+    squares: 31.2,
+    waste_pct: 12,
+    flags: { ...ON, steep_high: false },
+  };
+  const flCarrier = {
+    source: 'SAMPLE carrier estimate — Bay Palmetto.pdf',
+    auto: true,
+    rcv: 9800,
+    acv: 7600,
+    deductible: 1000,
+    recoverable_depreciation: 1200,
+    non_recoverable_depreciation: 0,
+    squares: 24.8,
+    flags: { drip_edge: false, ice_water: true, starter: true, ridge_cap: true, steep_high: false, overhead_profit: false },
+  };
+  const alMeasure = {
+    source: 'SAMPLE EagleView — 210 Dauphin.pdf',
+    auto: true,
+    report_label: 'EagleView',
+    squares: 22,
+    pitch: '8/12',
+    ridge_lf: 36,
+    hip_lf: 28,
+    valley_lf: 12,
+    eave_lf: 120,
+    rake_lf: 64,
+    waste_pct: 18,
+  };
+  const alContractor = {
+    source: 'SAMPLE contractor estimate — Dauphin.pdf',
+    auto: true,
+    rcv: 13150,
+    squares: 22,
+    waste_pct: 20,
+    flags: { ...ON },
+  };
+  const alCarrier = {
+    source: 'SAMPLE carrier estimate — Gulf Line.pdf',
+    auto: true,
+    rcv: 9020,
+    acv: 6400,
+    deductible: 1000,
+    recoverable_depreciation: 1620,
+    non_recoverable_depreciation: 0,
+    squares: 18.5,
+    flags: { drip_edge: true, ice_water: false, starter: true, ridge_cap: false, steep_high: false, overhead_profit: false },
+  };
+
+  return [
+    {
+      id: 'pkt_tx_westheimer',
+      stamp: '2026-06-02T18:00:00.000Z',
+      comparison: { measurement: txMeasure, contractor: txContractor, carrier: txCarrier },
+      materials: {
+        itel_report_number: 'ITEL-48221',
+        itel_product: 'Owens Corning Supreme 3-tab (sample)',
+        itel_availability: 'discontinued',
+        shingle_exposure: '5"',
+        shingle_length: '36"',
+        shingle_type: '3-Tab (English 36")',
+      },
+      letters: [
+        {
+          occurred_on: '2026-05-19',
+          channel: 'email',
+          direction: 'from_carrier',
+          sender: 'Hartwell Mutual claims desk',
+          subject: 'Partial payment notice',
+          body: 'The carrier email says a partial payment was issued and names line items the estimate did not price. The message is stored as received.',
+          at: '2026-05-19T15:10:00.000Z',
+        },
+        {
+          occurred_on: '2026-05-22',
+          channel: 'phone',
+          direction: 'from_contractor',
+          sender: 'Alex Ruiz',
+          subject: 'Call with Elena Vasquez',
+          body: 'Homeowner said the upstairs hall stain appeared after the May 16 storm. No figures were changed on this call.',
+          at: '2026-05-22T16:00:00.000Z',
+        },
+        {
+          occurred_on: '2026-06-02',
+          channel: 'portal',
+          direction: 'from_carrier',
+          sender: 'Hartwell portal',
+          subject: 'Estimate file posted',
+          body: 'A carrier estimate file was posted on the portal. The file is stored with the insurance documents.',
+          at: '2026-06-02T18:00:00.000Z',
+        },
+      ],
+      files: [
+        docFile('sample-tx-eagleview.pdf', txMeasure.source, 'eagleview', '2026-05-21T20:00:00.000Z', measurementLines(txMeasure)),
+        docFile('sample-tx-contractor.pdf', txContractor.source, 'estimate', '2026-05-22T14:20:00.000Z', contractorLines(txContractor)),
+        docFile('sample-tx-carrier-est.pdf', txCarrier.source, 'carrier_estimate', '2026-06-02T18:05:00.000Z', carrierLines(txCarrier)),
+        docFile('sample-tx-dec.pdf', 'SAMPLE policy declarations — Hartwell.pdf', 'policy_dec', '2026-05-18T14:00:00.000Z', [
+          'SAMPLE DOCUMENT — demo declarations page',
+          'Policy Declarations Page',
+          'Named insured: Elena Vasquez (sample)',
+          'Property: 1842 Westheimer Rd, Houston, TX 77098',
+          'Carrier: Hartwell Mutual (sample)',
+        ]),
+        docFile('sample-tx-partial.pdf', 'SAMPLE partial approval letter — Hartwell.pdf', 'denial_letter', '2026-05-19T15:12:00.000Z', [
+          'SAMPLE DOCUMENT — demo carrier letter',
+          'Denial or Partial Approval Letter',
+          'The letter states a partial payment was issued.',
+        ]),
+        docFile('sample-tx-payment.pdf', 'SAMPLE payment summary — Hartwell.pdf', 'payment_summary', '2026-05-19T15:20:00.000Z', [
+          'SAMPLE DOCUMENT — demo payment summary',
+          'Payment / Check Summary',
+          'A payment figure is listed on the carrier summary. This file does not interpret it.',
+        ]),
+        docFile('sample-tx-itel.pdf', 'SAMPLE ITEL report — Westheimer.pdf', 'itel_report', '2026-05-21T20:30:00.000Z', [
+          'SAMPLE DOCUMENT — demo ITEL report',
+          'ITEL Report # ITEL-48221',
+          'Identified Product: Owens Corning Supreme 3-tab (sample)',
+          'Availability: Discontinued',
+        ]),
+      ],
+    },
+    {
+      id: 'pkt_la_bordeaux',
+      stamp: '2026-09-22T16:00:00.000Z',
+      comparison: { measurement: laMeasure, contractor: laContractor, carrier: laCarrier },
+      rewrite: { name: laMeasure.source, lines: measurementLines(laMeasure) },
+      materials: {
+        itel_report_number: 'ITEL-50918',
+        itel_product: 'CertainTeed Landmark (sample)',
+        itel_availability: 'available',
+        shingle_exposure: '5 5/8"',
+        shingle_length: '39 3/8"',
+        shingle_type: 'Architectural / Laminate (Metric 39 3/8")',
+      },
+      letters: [
+        {
+          occurred_on: '2026-09-18',
+          channel: 'letter',
+          direction: 'from_carrier',
+          sender: 'Parish Harbor claims',
+          subject: 'Denial letter received',
+          body: 'The letter states the claim was denied. The letter is stored with the insurance documents. This log does not interpret the denial.',
+          at: '2026-09-18T14:00:00.000Z',
+        },
+        {
+          occurred_on: '2026-09-20',
+          channel: 'email',
+          direction: 'to_carrier',
+          sender: 'Marcus Landry',
+          subject: 'Homeowner reply sent',
+          body: 'Homeowner email asks the carrier to confirm the denial letter date and the claim number printed on the letter.',
+          at: '2026-09-20T15:00:00.000Z',
+        },
+        {
+          occurred_on: '2026-09-22',
+          channel: 'phone',
+          direction: 'from_adjuster',
+          sender: 'Field adjuster',
+          subject: 'Adjuster visit note',
+          body: 'Adjuster note says the west slope was photographed on September 12. The note is stored as written.',
+          at: '2026-09-22T16:00:00.000Z',
+        },
+      ],
+      files: [
+        docFile('sample-la-contractor.pdf', laContractor.source, 'estimate', '2026-09-16T16:00:00.000Z', contractorLines(laContractor)),
+        docFile('sample-la-carrier-est.pdf', laCarrier.source, 'carrier_estimate', '2026-09-18T14:10:00.000Z', carrierLines(laCarrier)),
+        docFile('sample-la-dec.pdf', 'SAMPLE policy declarations — Parish Harbor.pdf', 'policy_dec', '2026-09-14T15:00:00.000Z', [
+          'SAMPLE DOCUMENT — demo declarations page',
+          'Policy Declarations Page',
+          'Named insured: Marcus and Amina Landry (sample)',
+          'Property: 906 Bordeaux St, New Orleans, LA 70115',
+        ]),
+        docFile('sample-la-denial.pdf', 'SAMPLE denial letter — Parish Harbor.pdf', 'denial_letter', '2026-09-18T14:05:00.000Z', [
+          'SAMPLE DOCUMENT — demo denial letter',
+          'Denial or Partial Approval Letter',
+          'The letter states the claim was denied.',
+        ]),
+        docFile('sample-la-itel.pdf', 'SAMPLE ITEL report — Bordeaux.pdf', 'itel_report', '2026-09-15T20:20:00.000Z', [
+          'SAMPLE DOCUMENT — demo ITEL report',
+          'ITEL Report # ITEL-50918',
+          'Identified Product: CertainTeed Landmark (sample)',
+          'Availability: Available',
+        ]),
+      ],
+    },
+    {
+      id: 'pkt_fl_baycourt',
+      stamp: '2026-10-21T15:00:00.000Z',
+      comparison: { measurement: flMeasure, contractor: flContractor, carrier: flCarrier },
+      rewrite: { name: flMeasure.source, lines: measurementLines(flMeasure) },
+      materials: {
+        itel_report_number: 'ITEL-51004',
+        itel_product: 'GAF Timberline HDZ (sample)',
+        itel_availability: 'available',
+        shingle_exposure: '5 7/8"',
+        shingle_length: '40"',
+        shingle_type: 'Architectural / Laminate (Metric 40")',
+      },
+      letters: [
+        {
+          occurred_on: '2026-10-15',
+          channel: 'email',
+          direction: 'from_carrier',
+          sender: 'Bay Palmetto claims desk',
+          subject: 'Claim received',
+          body: 'The carrier email says the claim was received and is pending. No payment figure is in the message.',
+          at: '2026-10-15T14:00:00.000Z',
+        },
+        {
+          occurred_on: '2026-10-18',
+          channel: 'portal',
+          direction: 'from_carrier',
+          sender: 'Bay Palmetto portal',
+          subject: 'Preliminary scope posted',
+          body: 'A preliminary carrier scope file appeared on the portal. The squares and dollar figures from that file are on the comparison card.',
+          at: '2026-10-18T16:00:00.000Z',
+        },
+        {
+          occurred_on: '2026-10-21',
+          channel: 'email',
+          direction: 'from_adjuster',
+          sender: 'Andrea Palm (sample)',
+          subject: 'File note from the public adjuster',
+          body: 'Sample note: the imported EagleView file lists 31.2 squares. The figure was transcribed. This is demo data.',
+          at: '2026-10-21T15:00:00.000Z',
+        },
+      ],
+      files: [
+        docFile('sample-fl-contractor.pdf', flContractor.source, 'estimate', '2026-10-14T18:10:00.000Z', contractorLines(flContractor)),
+        docFile('sample-fl-carrier-est.pdf', flCarrier.source, 'carrier_estimate', '2026-10-18T16:05:00.000Z', carrierLines(flCarrier)),
+        docFile('sample-fl-dec.pdf', 'SAMPLE policy declarations — Bay Palmetto.pdf', 'policy_dec', '2026-10-12T14:00:00.000Z', [
+          'SAMPLE DOCUMENT — demo declarations page',
+          'Policy Declarations Page',
+          'Named insured: Priya Nandakumar (sample)',
+          'Property: 4418 W Bay Court Ave, Tampa, FL 33611',
+        ]),
+        docFile('sample-fl-itel.pdf', 'SAMPLE ITEL report — Bay Court.pdf', 'itel_report', '2026-10-13T19:30:00.000Z', [
+          'SAMPLE DOCUMENT — demo ITEL report',
+          'ITEL Report # ITEL-51004',
+          'Identified Product: GAF Timberline HDZ (sample)',
+          'Availability: Available',
+        ]),
+      ],
+    },
+    {
+      id: 'pkt_al_dauphin',
+      stamp: '2026-04-18T17:00:00.000Z',
+      comparison: { measurement: alMeasure, contractor: alContractor, carrier: alCarrier },
+      materials: {
+        itel_report_number: 'ITEL-44702',
+        itel_product: 'TAMKO Elite Glass-Seal (sample)',
+        itel_availability: 'similar_match',
+        shingle_exposure: '5"',
+        shingle_length: '36"',
+        shingle_type: '3-Tab (English 36")',
+      },
+      letters: [
+        {
+          occurred_on: '2026-04-12',
+          channel: 'letter',
+          direction: 'from_carrier',
+          sender: 'Gulf Line claims',
+          subject: 'Partial payment letter',
+          body: 'The letter states a partial payment was issued. The letter is stored as an insurance document.',
+          at: '2026-04-12T15:00:00.000Z',
+        },
+        {
+          occurred_on: '2026-04-15',
+          channel: 'email',
+          direction: 'from_homeowner',
+          sender: 'James Whitaker',
+          subject: 'Photos sent to the carrier',
+          body: 'Homeowner email says photos of the south slope were attached for the carrier file.',
+          at: '2026-04-15T16:00:00.000Z',
+        },
+        {
+          occurred_on: '2026-04-18',
+          channel: 'phone',
+          direction: 'from_contractor',
+          sender: 'Alex Ruiz',
+          subject: 'Inspection pause',
+          body: 'Contractor note: ridge and flashing photos were not taken on April 9. A return visit is not scheduled in this log.',
+          at: '2026-04-18T17:00:00.000Z',
+        },
+      ],
+      files: [
+        docFile('sample-al-eagleview.pdf', alMeasure.source, 'eagleview', '2026-04-09T18:10:00.000Z', measurementLines(alMeasure)),
+        docFile('sample-al-contractor.pdf', alContractor.source, 'estimate', '2026-04-10T15:00:00.000Z', contractorLines(alContractor)),
+        docFile('sample-al-carrier-est.pdf', alCarrier.source, 'carrier_estimate', '2026-04-12T15:10:00.000Z', carrierLines(alCarrier)),
+        docFile('sample-al-dec.pdf', 'SAMPLE policy declarations — Gulf Line.pdf', 'policy_dec', '2026-04-08T17:00:00.000Z', [
+          'SAMPLE DOCUMENT — demo declarations page',
+          'Policy Declarations Page',
+          'Named insured: James Whitaker (sample)',
+          'Property: 210 Dauphin St, Mobile, AL 36602',
+        ]),
+        docFile('sample-al-partial.pdf', 'SAMPLE partial approval letter — Gulf Line.pdf', 'denial_letter', '2026-04-12T15:12:00.000Z', [
+          'SAMPLE DOCUMENT — demo carrier letter',
+          'Denial or Partial Approval Letter',
+          'The letter states a partial payment was issued.',
+        ]),
+        docFile('sample-al-payment.pdf', 'SAMPLE payment summary — Gulf Line.pdf', 'payment_summary', '2026-04-12T15:20:00.000Z', [
+          'SAMPLE DOCUMENT — demo payment summary',
+          'Payment / Check Summary',
+          'A payment figure is listed on the carrier summary.',
+        ]),
+        docFile('sample-al-itel.pdf', 'SAMPLE ITEL report — Dauphin.pdf', 'itel_report', '2026-04-09T18:20:00.000Z', [
+          'SAMPLE DOCUMENT — demo ITEL report',
+          'ITEL Report # ITEL-44702',
+          'Identified Product: TAMKO Elite Glass-Seal (sample)',
+          'Availability: Similar Match Only',
+        ]),
+      ],
+    },
+  ];
+}
+
+function docFile(stored, name, kind, at, lines) {
+  return { stored, name, kind, at, lines };
 }

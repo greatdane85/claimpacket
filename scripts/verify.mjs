@@ -9,8 +9,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'claimpacket-'));
 process.env.CLAIMPACKET_DB = path.join(tmp, 'test.sqlite');
 process.env.CLAIMPACKET_UPLOADS = path.join(tmp, 'uploads');
 
-const { openDb } = await import('../server/db.js');
+const { openDb, buildTextPdf } = await import('../server/db.js');
 const { createApp } = await import('../server/index.js');
+const { parseMeasurementReport, parseContractorEstimate, parseCarrierEstimate, comparisonDeltas, extractPdfText } = await import('../server/extract.js');
 
 const failures = [];
 function check(condition, message) {
@@ -84,6 +85,79 @@ check(
   /plugins:\s*\[\s*react\(\)\s*\]/.test(fs.readFileSync(path.join(root, 'vite.config.js'), 'utf8')),
   'vite react plugin must run so the production build has React in scope'
 );
+check(copy.includes('Figures are extracted from uploaded files'), 'comparison disclaimer');
+check(copy.includes('ITEL Report'), 'ITEL document kind');
+check(copy.includes('5 5/8"'), 'shingle exposure presets');
+
+const packetUi = fs.readFileSync(path.join(root, 'client/src/pages/Packet.jsx'), 'utf8');
+check(packetUi.includes('Your claim packet summary'), 'homeowner summary heading');
+check(packetUi.includes('Upload insurance docs or emails'), 'homeowner upload heading');
+check(packetUi.includes('Your next step'), 'homeowner next heading');
+const shareAt = packetUi.indexOf('className="share-box"');
+const guardAt = packetUi.lastIndexOf("presentation === 'contractor'", shareAt);
+check(shareAt > 0 && guardAt !== -1 && shareAt - guardAt < 500, 'homeowner link stays on the contractor view');
+const shell = fs.readFileSync(path.join(root, 'client/src/ui.jsx'), 'utf8');
+check(
+  shell.includes('homeownerScreen') && shell.includes("session.role === 'homeowner'") && shell.includes("path.startsWith('/h/')"),
+  'CRM bridge tab is hidden for the homeowner role and for /h/ links'
+);
+check(shell.includes('homeownerScreen') && shell.indexOf('CRM bridge') > shell.indexOf('homeownerScreen'), 'CRM bridge is inside the homeowner-screen guard');
+
+const eagleText = `EagleView PremiumReport
+Total Roof Area: 2,840 sq ft
+Squares: 28.4
+Predominant Pitch: 6/12
+Ridge: 42 ft
+Hip: 64 ft
+Valley: 18 ft
+Eave: 156 ft
+Rake: 88 ft
+Waste: 12%`;
+const contractorText = `Contractor Estimate
+Total RCV: $16,840.00
+Roof Squares: 28.4
+Waste: 15%
+Drip Edge: Included
+Ice & Water: Included
+Starter: Included
+Ridge Cap: Included
+Steep/High: Included
+O&P: Included`;
+const carrierText = `Carrier Estimate / Scope
+Carrier RCV: $11,250.00
+Carrier ACV: $8,900.00
+Deductible: $1,500.00
+Recoverable Depreciation: $2,350.00
+Non-Recoverable Depreciation: $0.00
+Squares Allowed: 21.7
+Drip Edge: Included
+Ice & Water: Not included
+Starter: Included
+Ridge Cap: Included
+Steep/High: Not included
+O&P: Not included`;
+const measured = parseMeasurementReport(eagleText);
+const estimated = parseContractorEstimate(contractorText);
+const carrier = parseCarrierEstimate(carrierText);
+check(measured.squares === 28.4 && measured.pitch === '6/12' && measured.ridge_lf === 42 && measured.waste_pct === 12, 'EagleView text parser');
+check(measured.report_label === 'EagleView', 'EagleView label');
+check(estimated.rcv === 16840 && estimated.squares === 28.4 && estimated.flags.drip_edge === true && estimated.flags.overhead_profit === true, 'contractor estimate parser');
+check(
+  carrier.rcv === 11250 &&
+    carrier.acv === 8900 &&
+    carrier.deductible === 1500 &&
+    carrier.recoverable_depreciation === 2350 &&
+    carrier.non_recoverable_depreciation === 0 &&
+    carrier.squares === 21.7 &&
+    carrier.flags.ice_water === false &&
+    carrier.flags.starter === true,
+  'carrier estimate parser'
+);
+const deltas = comparisonDeltas({ measurement: measured, contractor: estimated, carrier });
+check(deltas.squares_carrier_vs_measurement === -6.7, `square gap ${deltas.squares_carrier_vs_measurement}`);
+check(deltas.rcv_carrier_vs_contractor === -5590, `rcv gap ${deltas.rcv_carrier_vs_contractor}`);
+const areaOnly = parseMeasurementReport('Hover report\nTotal Roof Area: 4,260 sq ft\nRidge: 186 ft');
+check(areaOnly.squares === 42.6 && areaOnly.ridge_lf === 186 && areaOnly.report_label === 'Hover', 'area-to-squares conversion');
 
 const health = await call('/api/health');
 check(health.status === 200 && health.data.ok, 'health');
@@ -337,6 +411,123 @@ check(received?.event === 'webhook.test', 'sink received the test');
 const photoFile = photo.data.photos[0];
 const fileRes = await fetch(base + photoFile.url);
 check(fileRes.status === 200 && (fileRes.headers.get('content-type') || '').includes('image/png'), 'photo file served');
+
+const tx = await call('/api/packets/pkt_tx_westheimer');
+check(tx.status === 200, 'tx packet opens');
+check(tx.data.comparison.measurement.squares === 28.4, 'tx measurement squares');
+check(tx.data.deltas.squares_carrier_vs_measurement === -6.7, `tx square gap ${tx.data.deltas?.squares_carrier_vs_measurement}`);
+check(tx.data.deltas.rcv_carrier_vs_contractor === -5590, 'tx rcv gap');
+check(String(tx.data.comparison_disclaimer).includes('not an insurance adjustment'), 'packet disclaimer');
+check(tx.data.documents.some((doc) => doc.kind === 'policy_dec'), 'tx policy declarations');
+check(tx.data.documents.some((doc) => doc.kind === 'carrier_estimate'), 'tx carrier estimate file');
+check(tx.data.documents.some((doc) => doc.kind === 'denial_letter'), 'tx partial letter');
+check(tx.data.documents.some((doc) => doc.kind === 'payment_summary'), 'tx payment summary');
+check(tx.data.documents.some((doc) => doc.kind === 'itel_report'), 'tx ITEL file');
+check(tx.data.correspondence.length >= 2, 'tx correspondence');
+check(tx.data.materials.itel_availability === 'discontinued', 'tx discontinued shingle');
+check(tx.data.materials.shingle_exposure === '5"' && tx.data.materials.shingle_length === '36"', 'tx 5 inch by 36 inch');
+check(tx.data.materials.shingle_type.includes('3-Tab'), 'tx 3-tab type');
+check(tx.data.comparison.measurement.auto === true && tx.data.comparison.measurement.source.includes('EagleView'), 'tx auto badge source');
+
+const la = await call('/api/packets/pkt_la_bordeaux');
+check(la.data.comparison.measurement.squares === 42.6 && la.data.comparison.measurement.ridge_lf === 186, 'la hover figures');
+check(la.data.materials.shingle_exposure === '5 5/8"' && la.data.materials.shingle_length === '39 3/8"', 'la metric shingle');
+check(la.data.materials.shingle_type.includes('Metric 39 3/8'), 'la architectural type');
+check(la.data.documents.some((doc) => doc.kind === 'denial_letter'), 'la denial letter');
+check(la.data.correspondence.some((entry) => entry.channel === 'letter'), 'la letter log');
+
+const fl = await call('/api/packets/pkt_fl_baycourt');
+check(fl.data.comparison.measurement.squares === 31.2, 'fl eagleview squares');
+check(fl.data.materials.itel_report_number === 'ITEL-51004', 'fl ITEL number');
+check(fl.data.correspondence.length >= 2, 'fl correspondence');
+
+const al = await call('/api/packets/pkt_al_dauphin');
+check(al.data.documents.some((doc) => doc.kind === 'payment_summary'), 'al payment summary');
+check(al.data.materials.itel_availability === 'similar_match', 'al similar match');
+check(al.data.comparison.carrier.squares === 18.5, 'al carrier squares');
+
+const policyForm = new FormData();
+policyForm.append('kind', 'policy_dec');
+policyForm.append('file', new Blob(['%PDF-1.4 policy declarations'], { type: 'application/pdf' }), 'dec-page.pdf');
+const policy = await call(`/api/packets/${packetId}/documents`, { method: 'POST', role: 'homeowner', actor: 'Ruth Sample', form: policyForm });
+check(policy.status === 201 && policy.data.documents.some((doc) => doc.kind === 'policy_dec'), `homeowner insurance upload ${policy.status} ${policy.data?.error || ''}`);
+
+const letter = await call(`/api/packets/${packetId}/correspondence`, {
+  method: 'POST',
+  role: 'homeowner',
+  actor: 'Ruth Sample',
+  body: {
+    occurred_on: '2026-12-02',
+    channel: 'email',
+    direction: 'from_carrier',
+    sender: 'Claims desk',
+    subject: 'File received',
+    body: 'The carrier wrote that the file was received.',
+  },
+});
+check(letter.status === 201 && letter.data.correspondence.some((entry) => entry.subject === 'File received'), `correspondence create ${letter.status} ${letter.data?.error || ''}`);
+
+const materialsSaved = await call(`/api/packets/${packetId}/materials`, {
+  method: 'PUT',
+  body: {
+    itel_report_number: 'ITEL-100',
+    itel_product: 'Sample laminate',
+    itel_availability: 'available',
+    shingle_exposure: '5 5/8"',
+    shingle_length: '39 3/8"',
+    shingle_type: 'Architectural / Laminate (Metric 39 3/8")',
+  },
+});
+check(materialsSaved.status === 200 && materialsSaved.data.materials.shingle_exposure === '5 5/8"', `materials save ${materialsSaved.status}`);
+const materialsBlocked = await call(`/api/packets/${packetId}/materials`, {
+  method: 'PUT',
+  role: 'homeowner',
+  actor: 'Ruth Sample',
+  body: { shingle_exposure: '6"' },
+});
+check(materialsBlocked.status === 403, 'homeowner cannot edit inspection materials');
+
+const eaglePdf = buildTextPdf(eagleText.split('\n'));
+const pulledText = await extractPdfText(eaglePdf);
+check(parseMeasurementReport(pulledText).squares === 28.4, `pdf text round trip ${pulledText.slice(0, 80)}`);
+const eagleForm = new FormData();
+eagleForm.append('kind', 'eagleview');
+eagleForm.append('file', new Blob([eaglePdf], { type: 'application/pdf' }), 'roof-eagleview.pdf');
+const pulled = await call(`/api/packets/${packetId}/documents`, { method: 'POST', form: eagleForm });
+check(pulled.status === 201, `eagleview pdf upload ${pulled.status}`);
+check(pulled.data.comparison.measurement.squares === 28.4 && pulled.data.comparison.measurement.auto === true, 'auto-pulled squares');
+check(pulled.data.comparison.measurement.source === 'roof-eagleview.pdf', 'auto-pulled filename');
+
+const carrierPdf = buildTextPdf(carrierText.split('\n'));
+const carrierForm = new FormData();
+carrierForm.append('kind', 'carrier_estimate');
+carrierForm.append('file', new Blob([carrierPdf], { type: 'application/pdf' }), 'carrier-scope.pdf');
+const carrierUpload = await call(`/api/packets/${packetId}/documents`, { method: 'POST', form: carrierForm });
+check(carrierUpload.data.deltas.squares_carrier_vs_measurement === -6.7, `uploaded carrier gap ${carrierUpload.data.deltas?.squares_carrier_vs_measurement}`);
+check(carrierUpload.data.comparison.carrier.auto === true, 'carrier auto badge');
+
+const edited = await call(`/api/packets/${packetId}/comparison`, {
+  method: 'PUT',
+  body: {
+    ...pulled.data.comparison,
+    measurement: { ...carrierUpload.data.comparison.measurement, squares: 30, auto: false },
+    carrier: carrierUpload.data.comparison.carrier,
+  },
+});
+check(edited.status === 200 && edited.data.comparison.measurement.squares === 30, 'manual comparison edit');
+check(edited.data.comparison.measurement.auto === false, 'manual edit clears the auto flag');
+check(edited.data.deltas.squares_carrier_vs_measurement === -8.3, `edited gap ${edited.data.deltas?.squares_carrier_vs_measurement}`);
+
+const notes = await call(`/api/packets/${packetId}`, {
+  method: 'PATCH',
+  body: { measurement_notes: 'Transcribed 28.4 squares from the imported report.' },
+});
+check(notes.status === 200 && notes.data.packet.measurement_notes.includes('28.4'), 'measurement notes still save');
+
+const paRead = await call('/api/packets/pkt_fl_baycourt', { role: 'public_adjuster', actor: 'Andrea Palm (sample)' });
+check(paRead.status === 200 && paRead.data.materials.shingle_length === '40"', 'public adjuster can read shingle length');
+const appraiserRead = await call('/api/packets/pkt_al_dauphin', { role: 'appraiser', actor: 'Dana Holt (sample)' });
+check(appraiserRead.status === 200 && appraiserRead.data.materials.shingle_exposure === '5"', 'appraiser can read shingle exposure');
 
 await new Promise((resolve) => server.close(resolve));
 await new Promise((resolve) => sink.close(resolve));

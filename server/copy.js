@@ -97,9 +97,17 @@ export const DOC_KINDS = {
   eagleview: 'EagleView report',
   hover: 'Hover report',
   roofr: 'Roofr report',
+  measurement_report: 'Measurement Report (EagleView / Hover / Roofr)',
   storm_report: 'Storm date-of-loss report',
-  estimate: 'Repair / construction estimate',
+  estimate: 'Contractor Estimate',
   carrier_letter: 'Carrier letter',
+  policy_dec: 'Policy Declarations Page',
+  carrier_estimate: 'Carrier Estimate / Scope',
+  denial_letter: 'Denial or Partial Approval Letter',
+  payment_summary: 'Payment / Check Summary',
+  insurance_other: 'Other Insurance Document',
+  correspondence: 'Carrier correspondence file',
+  itel_report: 'ITEL Report',
   xactimate_pdf: 'Xactimate PDF',
   xactimate_esx: 'Xactimate ESX',
   claim_doc: 'Claim document',
@@ -109,12 +117,70 @@ export const DOC_KINDS = {
   other: 'Other file',
 };
 
-export const ROLE_DOC_KINDS = {
-  contractor: ['eagleview', 'hover', 'roofr', 'storm_report', 'estimate', 'carrier_letter', 'other'],
+export const INSURANCE_DOC_KINDS = ['policy_dec', 'carrier_estimate', 'denial_letter', 'payment_summary', 'insurance_other'];
+
+export const HOMEOWNER_UPLOAD_KINDS = ['policy_dec', 'carrier_estimate', 'denial_letter', 'correspondence'];
+
+export const FIELD_DOC_KINDS = {
+  contractor: ['eagleview', 'hover', 'roofr', 'measurement_report', 'storm_report', 'estimate', 'carrier_letter', 'other'],
   public_adjuster: ['xactimate_pdf', 'xactimate_esx', 'claim_doc', 'other'],
   appraiser: ['appraisal_report', 'appraisal_award', 'other'],
   attorney: ['legal_status', 'other'],
 };
+
+export const ROLE_DOC_KINDS = {
+  contractor: [...FIELD_DOC_KINDS.contractor, ...INSURANCE_DOC_KINDS, 'correspondence', 'itel_report'],
+  homeowner: [...HOMEOWNER_UPLOAD_KINDS],
+  public_adjuster: [...FIELD_DOC_KINDS.public_adjuster, ...INSURANCE_DOC_KINDS, 'correspondence'],
+  appraiser: FIELD_DOC_KINDS.appraiser,
+  attorney: FIELD_DOC_KINDS.attorney,
+};
+
+export const CORRESPONDENCE_CHANNELS = [
+  { id: 'email', label: 'Email' },
+  { id: 'letter', label: 'Letter' },
+  { id: 'portal', label: 'Portal' },
+  { id: 'phone', label: 'Phone' },
+];
+
+export const CORRESPONDENCE_DIRECTIONS = [
+  { id: 'from_carrier', label: 'From carrier' },
+  { id: 'to_carrier', label: 'To carrier' },
+  { id: 'from_homeowner', label: 'From homeowner' },
+  { id: 'from_contractor', label: 'From contractor' },
+  { id: 'from_adjuster', label: 'From adjuster' },
+];
+
+export const SCOPE_FLAGS = [
+  { id: 'drip_edge', label: 'Drip edge' },
+  { id: 'ice_water', label: 'Ice & water' },
+  { id: 'starter', label: 'Starter' },
+  { id: 'ridge_cap', label: 'Ridge cap' },
+  { id: 'steep_high', label: 'Steep / high' },
+  { id: 'overhead_profit', label: 'O&P' },
+];
+
+export const ITEL_AVAILABILITY = [
+  { id: 'available', label: 'Available' },
+  { id: 'discontinued', label: 'Discontinued' },
+  { id: 'similar_match', label: 'Similar Match Only' },
+  { id: 'pending', label: 'Pending' },
+];
+
+export const SHINGLE_EXPOSURES = ['5"', '5 5/8"', '5 7/8"', '6"'];
+export const SHINGLE_LENGTHS = ['36"', '39 3/8"', '40"', '42"'];
+export const SHINGLE_TYPES = [
+  '3-Tab (English 36")',
+  'Architectural / Laminate (Metric 39 3/8")',
+  'Architectural / Laminate (Metric 40")',
+  'Architectural / Laminate',
+];
+
+export const COMPARISON_DISCLAIMER =
+  'Figures are extracted from uploaded files or entered by the user for factual comparison. Verify against original PDFs — not an insurance adjustment, coverage opinion, or legal advice.';
+
+export const MATERIALS_NOTE =
+  'Shingle size and the ITEL report are what the inspection recorded for this packet. ClaimPacket does not decide repair, replacement, or whether a product matches.';
 
 export const HARD_RULE =
   'This page describes the kinds of professionals a homeowner may contact. It does not tell you which one to choose. ClaimPacket does not route a claim, does not rank listings, and does not give legal advice or an opinion about what a policy covers.';
@@ -132,7 +198,7 @@ export const ATTESTATION =
   'I am disinterested and impartial as to this property and the parties. I am not being paid to advocate for one side. This attestation is my own confirmation, not a statement by ClaimPacket.';
 
 export const PACKET_DISCLAIMER =
-  'This packet collects inspection facts, file names, and homeowner authorizations. It is not an Xactimate estimate, not an EagleView or Hover measurement, not a coverage determination, and not legal advice. Measurements written here were transcribed from an imported report. ClaimPacket did not calculate them.';
+  'This packet collects inspection facts, file names, and homeowner authorizations. It is not an Xactimate estimate, not an EagleView or Hover measurement, not a coverage determination, and not legal advice. Measurements written here were transcribed from an imported report or typed by the user. ClaimPacket did not calculate them.';
 
 export const PRODUCT_LINE =
   'Flat subscription software for a property packet and a homeowner-controlled handoff. No per-claim fee. No commission.';
