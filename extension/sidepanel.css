@@ -1,0 +1,28 @@
+:root { color-scheme: light; }
+body {
+  margin: 0;
+  font: 15px/1.4 "Segoe UI", sans-serif;
+  color: #1c1915;
+  background: #f3eee6;
+}
+header, form, #results, #detected { padding: 12px; }
+header { background: #0e2433; color: #f6f1e8; }
+header strong { display: block; font-size: 1.2rem; }
+header span { color: #e7c2a4; font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; }
+label { display: grid; gap: 4px; margin: 8px 12px; font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; }
+form label { margin: 8px 0; }
+input, select, button {
+  font: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid #cfc3b2;
+  padding: 6px 10px;
+}
+button { background: #8d4528; color: white; border-color: #8d4528; font-weight: 650; cursor: pointer; }
+.ghost { background: white; color: #1c1915; border-color: #cfc3b2; width: 100%; }
+article { background: white; border: 1px solid #e2d8cb; border-radius: 12px; padding: 10px; margin-bottom: 8px; }
+h2 { font-size: 1rem; margin: 0 0 8px; }
+#status { padding: 0 12px 16px; color: #514a42; }
+.sample { color: #8d4528; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }

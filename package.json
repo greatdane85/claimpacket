@@ -1,0 +1,27 @@
+{
+  "name": "claimpacket",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Property inspection and homeowner-controlled claim handoff for Gulf South contractors.",
+  "scripts": {
+    "build": "vite build",
+    "start": "npm run build && NODE_OPTIONS=--experimental-sqlite node server/index.js",
+    "dev": "NODE_OPTIONS=--experimental-sqlite node server/index.js",
+    "test": "NODE_OPTIONS=--experimental-sqlite node scripts/verify.mjs",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^2.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^6.0.11"
+  }
+}

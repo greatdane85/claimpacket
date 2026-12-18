@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ClaimPacket</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header>
+      <strong>ClaimPacket</strong>
+      <span>CRM sidebar</span>
+    </header>
+    <label>
+      App URL
+      <input id="base" type="url" spellcheck="false" />
+    </label>
+    <button id="scan" type="button">Read address on this tab</button>
+    <div id="detected"></div>
+    <section id="results"></section>
+    <form id="create">
+      <h2>Create a packet</h2>
+      <label>Street <input name="address" required /></label>
+      <label>City <input name="city" required /></label>
+      <label>
+        State
+        <select name="state">
+          <option>TX</option>
+          <option>FL</option>
+          <option>MS</option>
+          <option>LA</option>
+          <option>AL</option>
+        </select>
+      </label>
+      <label>Postal <input name="postal" /></label>
+      <label>Homeowner <input name="homeowner_name" required /></label>
+      <label>Date of loss <input name="date_of_loss" type="date" required /></label>
+      <label>
+        Carrier response
+        <select name="carrier_response">
+          <option>Pending</option>
+          <option>Partial Payment</option>
+          <option>Full Denial</option>
+        </select>
+      </label>
+      <button type="submit">Create and open</button>
+    </form>
+    <p id="status" role="status"></p>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>
