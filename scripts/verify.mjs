@@ -117,6 +117,14 @@ check(recordsUi.includes('Photos ({photos.length})') && recordsUi.includes('phot
 check(recordsUi.includes('Roof size') && recordsUi.includes('Repair total') && recordsUi.includes('See full breakdown'), 'homeowner comparison summary rows');
 check(recordsUi.includes('Auto-pulled from'), 'contractor comparison uses one source line');
 check(fs.readFileSync(path.join(root, 'client/src/session.jsx'), 'utf8').includes('/report'), 'homeowner report route');
+check(recordsUi.includes('<h2>Documents</h2>') && recordsUi.includes('Recent letters'), 'homeowner documents heading and recent letters stay');
+check(
+  recordsUi.includes('Insurance and carrier files') && recordsUi.includes('title="Reports"') && recordsUi.includes('doc-fold') && recordsUi.includes('{title} ({documents.length})'),
+  'document categories collapse into counted disclosure rows'
+);
+check(styles.includes('.doc-fold') && styles.includes('.file-list.dense'), 'document rows use the dense folder styles');
+check(packetUi.includes("grouped={role === 'contractor'}") && packetUi.includes('DocumentGroups'), 'contractor files tab uses the compact document groups');
+check(packetUi.includes('title="Documents" documents={detail.documents} meta={meta} grouped'), 'homeowner files tab uses the same document folders');
 check(recordsUi.includes('+ Log email or letter') && recordsUi.includes('+ Upload insurance doc'), 'letter and insurance forms stay collapsed');
 check(packetUi.includes('PhotoFolder'), 'photo folder is on the packet views');
 check(styles.includes('overflow-x: hidden') && styles.includes('min-width: 0') && styles.includes('text-overflow: ellipsis'), 'mobile containment rules');

@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { actorLabel, copyText, formatDay, formatWhen } from '../format.js';
 import { useMeta, useRoute, useSession } from '../session.jsx';
 import { CopyLine, ErrorNote, Modal, ProgressTimeline } from '../ui.jsx';
-import { ComparisonCard, ComparisonEditor, CorrespondenceDesk, HomeownerComparison, InsuranceDesk, MaterialsCard, PhotoFolder } from './Records.jsx';
+import { CompactFileList, ComparisonCard, ComparisonEditor, CorrespondenceDesk, DocumentGroups, HomeownerComparison, InsuranceDesk, MaterialsCard, PhotoFolder } from './Records.jsx';
 
 const TABS = {
   contractor: [
@@ -544,8 +544,11 @@ function FileDesk({ detail, session, meta, role, onSaved, locked }) {
         </details>
       ) : null}
       <DocumentList
-        title={role === 'contractor' ? 'Uploaded reports and insurance docs' : 'Files'}
+        title={role === 'contractor' ? 'Documents' : 'Files'}
         documents={detail.documents.filter((doc) => kinds.includes(doc.kind))}
+        meta={meta}
+        grouped={role === 'contractor'}
+        showMeta
       />
       <details className="fold">
         <summary>+ Upload file</summary>
@@ -569,22 +572,26 @@ function FileDesk({ detail, session, meta, role, onSaved, locked }) {
   );
 }
 
-function DocumentList({ documents, title = 'Files' }) {
+function DocumentList({ documents, title = 'Files', meta, grouped = false, showMeta = false }) {
   if (!documents.length) return <p className="muted">No files yet.</p>;
+  if (grouped && meta) {
+    return (
+      <section className="section doc-folder">
+        <h2>{title}</h2>
+        <DocumentGroups documents={documents} meta={meta} showMeta={showMeta} />
+      </section>
+    );
+  }
   return (
-    <section className="section">
-      <h2>{title}</h2>
-      <ul className="file-list">
-        {documents.map((doc) => (
-          <li key={doc.id}>
-            <a href={doc.url}>{doc.original_name}</a>
-            <span>{doc.kind_label}</span>
-            <span className="muted">
-              {doc.uploaded_by_name} · {formatWhen(doc.created_at)}
-            </span>
-          </li>
-        ))}
-      </ul>
+    <section className="section doc-folder">
+      <details className="fold doc-fold">
+        <summary>
+          <span className="doc-label">
+            {title} ({documents.length})
+          </span>
+        </summary>
+        <CompactFileList documents={documents} showMeta />
+      </details>
     </section>
   );
 }
@@ -614,7 +621,7 @@ function PacketRead({ detail, meta }) {
         </section>
       ))}
       <PhotoFolder photos={detail.photos} />
-      <DocumentList documents={detail.documents} />
+      <DocumentList title="Documents" documents={detail.documents} meta={meta} grouped showMeta />
       <AccessList detail={detail} />
     </div>
   );
@@ -1021,7 +1028,7 @@ function HomeownerFiles({ detail, meta, session, onSaved }) {
   return (
     <div className="stack">
       <PhotoFolder photos={detail.photos} />
-      <DocumentList title="Reports and insurance docs" documents={detail.documents} />
+      <DocumentList title="Documents" documents={detail.documents} meta={meta} grouped showMeta />
       <InsuranceDesk detail={detail} session={session} meta={meta} onSaved={onSaved} kinds={kinds} collapsed title="+ Upload insurance doc" />
     </div>
   );
@@ -1096,7 +1103,10 @@ function HomeownerReport({ detail, meta }) {
         <HomeownerComparison detail={detail} meta={meta} />
       </section>
       <PhotoFolder photos={detail.photos} />
-      <DocumentList title="Attached files" documents={detail.documents} />
+      <section className="ho-card doc-folder">
+        <h2>Attached files</h2>
+        {detail.documents.length ? <CompactFileList documents={detail.documents} showMeta /> : <p className="muted">No files yet.</p>}
+      </section>
     </article>
   );
 }
