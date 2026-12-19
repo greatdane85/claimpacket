@@ -93,6 +93,21 @@ const packetUi = fs.readFileSync(path.join(root, 'client/src/pages/Packet.jsx'),
 check(packetUi.includes('Your claim packet summary'), 'homeowner summary heading');
 check(packetUi.includes('Upload insurance docs or emails'), 'homeowner upload heading');
 check(packetUi.includes('Your next step'), 'homeowner next heading');
+check(!packetUi.includes('Correct a figure') && !packetUi.includes('Close figure editor'), 'homeowner view has no figure editor');
+check(packetUi.includes("active === 'compare' && presentation === 'contractor'"), 'figure editor stays on the contractor compare tab');
+check(packetUi.includes('Review or edit figures'), 'contractor can still open the figure editor');
+const overviewFn = packetUi.slice(packetUi.indexOf('function ContractorOverview'), packetUi.indexOf('function ChecklistEditor'));
+const inspectionFn = packetUi.slice(packetUi.indexOf('function ChecklistEditor'), packetUi.indexOf('function MeasurementNotes'));
+const proFn = packetUi.slice(packetUi.indexOf('function PacketRead'), packetUi.indexOf('function Summary'));
+check(!overviewFn.includes('MaterialsCard') && !overviewFn.includes('Additional measurement notes'), 'overview does not repeat inspection details');
+check(overviewFn.includes('Packet contents') && overviewFn.includes('Inspection ·'), 'overview keeps inspection as a quick link');
+check(inspectionFn.includes('MaterialsCard') && packetUi.includes('function MeasurementNotes'), 'inspection keeps ITEL, shingle size, and measurement notes');
+check(proFn.includes('MaterialsCard'), 'public adjuster and appraiser packet still shows shingle size');
+check(packetUi.includes('Send your packet to your insurance company'), 'step 1 heading');
+check(packetUi.includes('Mark as Sent to My Insurer'), 'mark sent button');
+check(packetUi.includes('Still denied / unresolved — show my options'), 'step 2 reveal');
+check(packetUi.includes('ProgressTimeline'), 'contractor timeline is on the packet');
+check(fs.readFileSync(path.join(root, 'client/src/pages/Dashboard.jsx'), 'utf8').includes('ProgressTimeline'), 'contractor list shows progress');
 const shareAt = packetUi.indexOf('className="share-box"');
 const guardAt = packetUi.lastIndexOf("presentation === 'contractor'", shareAt);
 check(shareAt > 0 && guardAt !== -1 && shareAt - guardAt < 500, 'homeowner link stays on the contractor view');
@@ -169,6 +184,33 @@ check(list.data.packets.every((packet) => packet.is_sample), 'seed packets shoul
 check(list.data.packets.some((packet) => packet.short_id === 'tx1842'), 'tx packet');
 check(list.data.packets.some((packet) => packet.milestone === 'packet_ready' && packet.state === 'LA'), 'LA ready');
 check(list.data.packets.some((packet) => packet.state === 'FL' && packet.milestone === 'in_review'), 'FL in review');
+const txSample = list.data.packets.find((packet) => packet.short_id === 'tx1842');
+const laSample = list.data.packets.find((packet) => packet.short_id === 'la0906');
+const flSample = list.data.packets.find((packet) => packet.short_id === 'fl4418');
+const alSample = list.data.packets.find((packet) => packet.short_id === 'al0210');
+check(txSample?.milestone === 'sent_to_insurer' && txSample.sent_to_insurer_at, 'TX sent to insurer');
+check(txSample?.progress?.steps?.[0]?.label === 'Packet created' && txSample.progress.steps[0].done, 'step 1 created');
+check(txSample?.progress?.steps?.[1]?.label === 'Sent to homeowner' && txSample.progress.steps[1].done, 'TX step 2');
+check(
+  txSample?.progress?.steps?.[2]?.label === 'Homeowner sent to insurer' && txSample.progress.steps[2].done && txSample.progress.steps[2].at,
+  'TX step 3 timestamp'
+);
+check(txSample?.progress?.steps?.[3]?.label === 'Homeowner escalated to pro' && txSample.progress.steps[3].done === false, 'TX step 4 waiting');
+check(laSample?.progress?.steps?.[1]?.done && laSample.progress.steps[2].done === false, 'LA is with the homeowner and not yet sent to the insurer');
+check(
+  flSample?.progress?.steps?.[3]?.done && /public adjuster/i.test(flSample.progress.steps[3].detail),
+  'FL timeline shows the public adjuster'
+);
+check(String(flSample?.progress?.privacy_note || '').includes('between the homeowner'), 'progress privacy note');
+check(alSample?.progress?.steps?.[3]?.done, 'AL escalated');
+check(/appraiser/i.test(alSample?.progress?.steps?.[3]?.detail || '') && /attorney/i.test(alSample.progress.steps[3].detail), 'AL timeline names appraiser and attorney');
+check(!/public adjuster/i.test(alSample?.progress?.steps?.[3]?.detail || ''), 'AL timeline has no public adjuster');
+check(/appraiser/i.test(alSample?.progress?.steps?.[3]?.detail || ''), 'AL timeline names the appraiser');
+const txMail = await call('/api/packets/pkt_tx_westheimer', { role: 'homeowner', actor: 'Elena Vasquez' });
+check(txMail.status === 200 && txMail.data.carrier_email.body.includes('1842 Westheimer'), 'carrier email lists the address');
+check(txMail.data.carrier_email.body.includes('2026-05-16'), 'carrier email lists the date of loss');
+check(txMail.data.carrier_email.body.includes(txMail.data.packet.claim_number), 'carrier email lists the claim number');
+check(/comparison/i.test(txMail.data.carrier_email.body), 'carrier email mentions the comparison');
 
 const alGuide = await call('/api/guide?state=AL');
 check(alGuide.data.pa_hidden === true, 'AL hides PA');
@@ -255,6 +297,41 @@ const ready = await call(`/api/packets/${packetId}/milestone`, { method: 'POST',
 check(ready.status === 200 && ready.data.packet.milestone === 'packet_ready', 'contractor marks ready');
 const tooFar = await call(`/api/packets/${packetId}/milestone`, { method: 'POST', body: { milestone: 'resolved' } });
 check(tooFar.status === 403, 'contractor cannot resolve');
+check(ready.data.progress.steps[1].done && ready.data.progress.steps[2].done === false, 'ready packet is sent to the homeowner');
+
+const contractorSent = await call(`/api/packets/${packetId}/sent-to-insurer`, {
+  method: 'POST',
+  body: { claim_number: 'MS-100' },
+});
+check(contractorSent.status === 403, 'contractor cannot mark the packet sent to the insurer');
+
+const sent = await call(`/api/packets/${packetId}/sent-to-insurer`, {
+  method: 'POST',
+  role: 'homeowner',
+  actor: 'Ruth Sample',
+  body: { claim_number: 'MS-100' },
+});
+check(sent.status === 200 && sent.data.packet.milestone === 'sent_to_insurer', `homeowner marks sent ${sent.status} ${sent.data?.error || ''}`);
+check(Boolean(sent.data.packet.sent_to_insurer_at), 'sent timestamp stored');
+check(sent.data.progress.steps[2].done && sent.data.progress.steps[2].at === sent.data.packet.sent_to_insurer_at, 'timeline records the insurer send');
+check(sent.data.progress.steps[3].done === false, 'timeline waits for a pro');
+check(sent.data.carrier_email.body.includes('MS-100') && sent.data.carrier_email.body.includes('18 Maple St'), 'saved claim number is on the carrier email');
+check(sent.data.activity.some((item) => item.summary.includes('sent to the insurance company')), 'send is on the activity log');
+
+const sentAgain = await call(`/api/packets/${packetId}/sent-to-insurer`, {
+  method: 'POST',
+  role: 'homeowner',
+  actor: 'Ruth Sample',
+  body: { claim_number: 'MS-100' },
+});
+check(
+  sentAgain.status === 200 && sentAgain.data.already_sent === true && sentAgain.data.packet.sent_to_insurer_at === sent.data.packet.sent_to_insurer_at,
+  'second send keeps the first timestamp'
+);
+
+const listed = await call('/api/packets');
+const listedNew = listed.data.packets.find((packet) => packet.id === packetId);
+check(listedNew?.progress?.steps?.[2]?.done === true, 'contractor list includes the insurer step');
 
 const contractorGrant = await call(`/api/packets/${packetId}/access`, {
   method: 'POST',
@@ -270,6 +347,11 @@ const homeownerGrant = await call(`/api/packets/${packetId}/access`, {
 });
 check(homeownerGrant.status === 201, `homeowner grant ${homeownerGrant.status} ${homeownerGrant.data?.error || ''}`);
 check(homeownerGrant.data.packet.milestone === 'pro_authorized', 'grant moves milestone');
+check(
+  homeownerGrant.data.progress.steps[3].done && /appraiser/i.test(homeownerGrant.data.progress.steps[3].detail),
+  'escalation timeline names the appraiser'
+);
+check(String(homeownerGrant.data.progress.privacy_note).includes('between the homeowner'), 'escalation keeps the privacy note');
 check(
   homeownerGrant.data.activity.some((item) => item.summary.includes('granted read-only packet access')),
   'grant is on the activity log'
@@ -517,6 +599,18 @@ const edited = await call(`/api/packets/${packetId}/comparison`, {
 check(edited.status === 200 && edited.data.comparison.measurement.squares === 30, 'manual comparison edit');
 check(edited.data.comparison.measurement.auto === false, 'manual edit clears the auto flag');
 check(edited.data.deltas.squares_carrier_vs_measurement === -8.3, `edited gap ${edited.data.deltas?.squares_carrier_vs_measurement}`);
+const homeownerEdit = await call(`/api/packets/${packetId}/comparison`, {
+  method: 'PUT',
+  role: 'homeowner',
+  actor: 'Ruth Sample',
+  body: {
+    ...edited.data.comparison,
+    measurement: { ...edited.data.comparison.measurement, squares: 12 },
+  },
+});
+check(homeownerEdit.status === 403, 'homeowner cannot edit comparison figures');
+const stillEdited = await call(`/api/packets/${packetId}`);
+check(stillEdited.data.comparison.measurement.squares === 30, 'homeowner edit leaves contractor figures in place');
 
 const notes = await call(`/api/packets/${packetId}`, {
   method: 'PATCH',

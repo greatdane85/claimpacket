@@ -66,6 +66,7 @@ import {
   recordWebhook,
   saveComparison,
   saveMaterials,
+  markSentToInsurer,
   setMilestone,
   setSetting,
   updateChecklist,
@@ -414,6 +415,23 @@ export function createApp(db) {
     res.json({ ...present(req, packetDetail(db, row.id)), outbound: delivery });
   }));
 
+  app.post('/api/packets/:id/sent-to-insurer', wrap(async (req, res) => {
+    const { actor, row } = loadReadable(db, req, req.params.id);
+    if (actor.role !== 'homeowner') {
+      throw new HttpError(403, 'Only the homeowner marks a packet as sent to the insurer.');
+    }
+    const claim = clean(req.body?.claim_number, 80);
+    const result = markSentToInsurer(db, row.id, { role: 'homeowner', name: actor.name || row.homeowner_name }, claim);
+    let outbound = { skipped: true };
+    if (!result.already_sent && result.detail.packet.milestone !== row.milestone) {
+      outbound = await deliverOutbound(
+        db,
+        milestonePayload(req, packetLinks(req, result.detail.packet), result.previous, 'packet.milestone_changed')
+      );
+    }
+    res.json({ ...present(req, result.detail), already_sent: result.already_sent, outbound });
+  }));
+
   app.post('/api/packets/:id/notes', wrap(async (req, res) => {
     const { actor, row } = loadReadable(db, req, req.params.id);
     if (!['contractor', 'homeowner', ...PRO_ROLES].includes(actor.role)) {
@@ -521,8 +539,11 @@ export function createApp(db) {
 
   app.put('/api/packets/:id/comparison', wrap(async (req, res) => {
     const { actor, row } = loadReadable(db, req, req.params.id);
+    if (actor.role === 'homeowner') {
+      throw new HttpError(403, 'Comparison figures are read-only on the homeowner packet.');
+    }
     if (!RECORD_ROLES.has(actor.role)) {
-      throw new HttpError(403, 'Comparison figures are edited from the contractor, homeowner, or public adjuster workspace.');
+      throw new HttpError(403, 'Comparison figures are edited from the contractor or public adjuster workspace.');
     }
     if (PRO_ROLES.includes(actor.role)) assertAppraiserReady(db, actor, row.id);
     const detail = saveComparison(db, row.id, req.body || {}, actor, { reason: 'Comparison figures updated.' });

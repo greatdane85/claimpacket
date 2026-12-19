@@ -23,6 +23,7 @@ import {
   stateName,
 } from './copy.js';
 import { comparisonDeltas, emptyComparison, normalizeComparison } from './extract.js';
+import { buildProgress, carrierEmail } from './progress.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -45,6 +46,7 @@ export function openDb() {
   const n = db.prepare('SELECT COUNT(*) AS n FROM packets').get().n;
   if (n === 0) seed(db);
   ensureSampleExtras(db);
+  ensureSampleProgress(db);
   return db;
 }
 
@@ -188,6 +190,18 @@ function migrate(db) {
       FOREIGN KEY (packet_id) REFERENCES packets(id)
     );
   `);
+  ensureColumns(db, 'packets', {
+    claim_number: 'TEXT',
+    sent_to_homeowner_at: 'TEXT',
+    sent_to_insurer_at: 'TEXT',
+  });
+}
+
+function ensureColumns(db, table, columns) {
+  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+  for (const [name, type] of Object.entries(columns)) {
+    if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
 }
 
 function id(prefix) {
@@ -230,6 +244,9 @@ function shapePacket(row) {
     sample_label: row.is_sample ? 'Sample packet. Not a real claim.' : '',
     crm_source: row.crm_source || '',
     crm_job_id: row.crm_job_id || '',
+    claim_number: row.claim_number || '',
+    sent_to_homeowner_at: row.sent_to_homeowner_at || null,
+    sent_to_insurer_at: row.sent_to_insurer_at || null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     drop_address: `packet-${row.short_id}@docs.claimpacket.com`,
@@ -332,6 +349,15 @@ function decorateList(db, row) {
       attested_at: g.attested_at,
       granted_at: g.granted_at,
     })),
+    progress: buildProgress(
+      packet,
+      grants.map((g) => ({
+        role: g.role,
+        role_label: roleShort(g.role),
+        display_name: g.display_name,
+        granted_at: g.granted_at,
+      }))
+    ),
   };
 }
 
@@ -411,6 +437,8 @@ export function packetDetail(db, idOrShort) {
       created_at: a.created_at,
     }));
   const comparison = readComparison(db, row.id);
+  const progress = buildProgress(packet, authorizations);
+  packet.progress = progress;
   return {
     packet,
     checklist,
@@ -425,6 +453,8 @@ export function packetDetail(db, idOrShort) {
     materials: readMaterials(db, row.id),
     guide: guideFor(row.state),
     disclaimer: PACKET_DISCLAIMER,
+    progress,
+    carrier_email: carrierEmail({ packet, documents, comparison }),
   };
 }
 
@@ -560,7 +590,14 @@ export function setMilestone(db, packetId, milestone, actor, note) {
   const current = db.prepare('SELECT * FROM packets WHERE id = ?').get(packetId);
   if (!current) return null;
   const stamp = nowIso();
-  db.prepare('UPDATE packets SET milestone = ?, updated_at = ? WHERE id = ?').run(milestone, stamp, packetId);
+  const sentHomeowner =
+    milestone === 'packet_ready' && !current.sent_to_homeowner_at ? stamp : current.sent_to_homeowner_at || null;
+  db.prepare('UPDATE packets SET milestone = ?, sent_to_homeowner_at = ?, updated_at = ? WHERE id = ?').run(
+    milestone,
+    sentHomeowner,
+    stamp,
+    packetId
+  );
   const extra = note ? ` Note: ${note}` : '';
   log(
     db,
@@ -570,6 +607,36 @@ export function setMilestone(db, packetId, milestone, actor, note) {
     stamp
   );
   return { previous: current.milestone, packet: shapePacket(db.prepare('SELECT * FROM packets WHERE id = ?').get(packetId)) };
+}
+
+export function markSentToInsurer(db, packetId, actor, claimNumber) {
+  const current = db.prepare('SELECT * FROM packets WHERE id = ?').get(packetId);
+  if (!current) return null;
+  const stamp = nowIso();
+  const already = Boolean(current.sent_to_insurer_at);
+  const sentAt = current.sent_to_insurer_at || stamp;
+  const nextClaim = claimNumber ? claimNumber : current.claim_number || '';
+  let milestone = current.milestone;
+  if (!already && ['inspection', 'packet_ready'].includes(current.milestone)) milestone = 'sent_to_insurer';
+  const sentHomeowner = current.sent_to_homeowner_at || null;
+  db.prepare(
+    `UPDATE packets SET sent_to_insurer_at = ?, sent_to_homeowner_at = ?, claim_number = ?, milestone = ?, updated_at = ? WHERE id = ?`
+  ).run(sentAt, sentHomeowner, nextClaim, milestone, stamp, packetId);
+  if (!already) {
+    log(db, packetId, actor, 'Homeowner marked this packet as sent to the insurance company.', sentAt);
+    if (milestone !== current.milestone) {
+      log(
+        db,
+        packetId,
+        actor,
+        `Milestone changed from ${milestoneLabel(current.milestone)} to ${milestoneLabel(milestone)}.`,
+        stamp
+      );
+    }
+  } else if (nextClaim !== (current.claim_number || '')) {
+    log(db, packetId, actor, 'Homeowner updated the claim number on the packet.', stamp);
+  }
+  return { detail: packetDetail(db, packetId), already_sent: already, previous: current.milestone };
 }
 
 export function updateChecklist(db, packetId, key, status, notes, actor) {
@@ -863,7 +930,7 @@ export function grantAccess(db, packetId, spec) {
     `Homeowner granted read-only packet access to ${spec.display_name} (${roleShort(spec.role)}).`,
     stamp
   );
-  if (packet.milestone === 'inspection' || packet.milestone === 'packet_ready') {
+  if (['inspection', 'packet_ready', 'sent_to_insurer'].includes(packet.milestone)) {
     db.prepare('UPDATE packets SET milestone = ?, updated_at = ? WHERE id = ?').run('pro_authorized', stamp, packetId);
     log(
       db,
@@ -1372,6 +1439,69 @@ function carrierLines(block) {
     `Squares Allowed: ${block.squares}`,
     ...flagLines(block.flags),
   ];
+}
+
+const SAMPLE_PROGRESS = [
+  {
+    id: 'pkt_tx_westheimer',
+    claim_number: 'HW-441908',
+    sent_to_homeowner_at: '2026-05-23T16:00:00.000Z',
+    sent_to_insurer_at: '2026-05-28T18:20:00.000Z',
+    upgrade_from: 'inspection',
+    upgrade_to: 'sent_to_insurer',
+  },
+  {
+    id: 'pkt_la_bordeaux',
+    claim_number: 'PH-220671',
+    sent_to_homeowner_at: '2026-09-16T15:00:00.000Z',
+    sent_to_insurer_at: null,
+  },
+  {
+    id: 'pkt_fl_baycourt',
+    claim_number: 'BP-778214',
+    sent_to_homeowner_at: '2026-10-14T18:00:00.000Z',
+    sent_to_insurer_at: '2026-10-15T14:10:00.000Z',
+  },
+  {
+    id: 'pkt_al_dauphin',
+    claim_number: 'GL-190442',
+    sent_to_homeowner_at: '2026-04-12T17:00:00.000Z',
+    sent_to_insurer_at: '2026-04-18T15:40:00.000Z',
+  },
+];
+
+function ensureSampleProgress(db) {
+  for (const spec of SAMPLE_PROGRESS) {
+    const row = db.prepare('SELECT * FROM packets WHERE id = ?').get(spec.id);
+    if (!row) continue;
+    const sentHome = row.sent_to_homeowner_at || spec.sent_to_homeowner_at;
+    const sentInsurer = spec.sent_to_insurer_at ? row.sent_to_insurer_at || spec.sent_to_insurer_at : row.sent_to_insurer_at;
+    const claim = row.claim_number || spec.claim_number;
+    let milestone = row.milestone;
+    if (spec.upgrade_from && row.milestone === spec.upgrade_from && !row.sent_to_insurer_at) milestone = spec.upgrade_to;
+    const changed =
+      sentHome !== row.sent_to_homeowner_at ||
+      (sentInsurer || null) !== (row.sent_to_insurer_at || null) ||
+      claim !== (row.claim_number || '') ||
+      milestone !== row.milestone;
+    if (!changed) continue;
+    db.prepare(
+      'UPDATE packets SET sent_to_homeowner_at = ?, sent_to_insurer_at = ?, claim_number = ?, milestone = ? WHERE id = ?'
+    ).run(sentHome, sentInsurer || null, claim, milestone, spec.id);
+    const homeowner = { role: 'homeowner', name: row.homeowner_name };
+    if (!row.sent_to_insurer_at && sentInsurer) {
+      log(db, spec.id, homeowner, 'Homeowner marked this packet as sent to the insurance company.', sentInsurer);
+    }
+    if (milestone !== row.milestone) {
+      log(
+        db,
+        spec.id,
+        homeowner,
+        `Milestone changed from ${milestoneLabel(row.milestone)} to ${milestoneLabel(milestone)}.`,
+        sentInsurer || sentHome
+      );
+    }
+  }
 }
 
 function ensureSampleExtras(db) {

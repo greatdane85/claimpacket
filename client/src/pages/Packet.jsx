@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { actorLabel, formatDay, formatWhen } from '../format.js';
+import { actorLabel, copyText, formatDay, formatWhen } from '../format.js';
 import { useMeta, useRoute, useSession } from '../session.jsx';
-import { CopyLine, ErrorNote, MilestoneRail, Modal } from '../ui.jsx';
+import { CopyLine, ErrorNote, MilestoneRail, Modal, ProgressTimeline } from '../ui.jsx';
 import { ComparisonCard, ComparisonEditor, CorrespondenceDesk, InsuranceDesk, MaterialsCard, UploadDigest } from './Records.jsx';
 
 const TABS = {
@@ -85,6 +85,14 @@ export function PacketPage({ id, homeownerView }) {
   }
 
   const { packet } = detail;
+  const homeownerSession =
+    presentation === 'homeowner'
+      ? {
+          ...session,
+          role: 'homeowner',
+          actor: session.role === 'homeowner' && session.actor ? session.actor : packet.homeowner_name,
+        }
+      : session;
 
   return (
     <article className="packet">
@@ -101,7 +109,7 @@ export function PacketPage({ id, homeownerView }) {
           {' · '}Loss {formatDay(packet.date_of_loss)}
         </p>
         {presentation === 'homeowner' ? (
-          <p className="status-line">Status · {packet.milestone_label}</p>
+          <p className="status-line">{homeownerStatus(packet)}</p>
         ) : (
           <MilestoneRail current={packet.milestone} />
         )}
@@ -114,6 +122,7 @@ export function PacketPage({ id, homeownerView }) {
             </p>
           </div>
         ) : null}
+        {presentation === 'contractor' ? <ProgressTimeline progress={packet.progress} /> : null}
       </header>
 
       {banner ? (
@@ -138,13 +147,16 @@ export function PacketPage({ id, homeownerView }) {
           onSaved={reloadFrom}
           onOpenCompare={() => setTab('compare')}
           onOpenChecklist={() => setTab('checklist')}
+          onOpenFiles={() => setTab('files')}
+          onOpenInsurance={() => setTab('insurance')}
+          onOpenLetters={() => setTab('letters')}
         />
       ) : null}
       {active === 'checklist' ? <ChecklistEditor detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
       {active === 'files' && presentation === 'contractor' ? (
         <FileDesk detail={detail} session={session} meta={meta} role="contractor" onSaved={reloadFrom} />
       ) : null}
-      {active === 'compare' ? (
+      {active === 'compare' && presentation === 'contractor' ? (
         <div className="stack">
           <ComparisonCard detail={detail} meta={meta} />
           <ComparisonEditor detail={detail} session={session} meta={meta} onSaved={reloadFrom} />
@@ -154,13 +166,13 @@ export function PacketPage({ id, homeownerView }) {
       {active === 'letters' ? <CorrespondenceDesk detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
       {active === 'summary' ? (
         presentation === 'homeowner' ? (
-          <HomeownerSummary detail={detail} session={session} meta={meta} onSaved={reloadFrom} />
+          <HomeownerSummary detail={detail} meta={meta} />
         ) : (
           <Summary detail={detail} />
         )
       ) : null}
-      {active === 'upload' ? <HomeownerUpload detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-      {active === 'next' ? <HomeownerNext detail={detail} session={session} onSaved={reloadFrom} /> : null}
+      {active === 'upload' ? <HomeownerUpload detail={detail} session={homeownerSession} meta={meta} onSaved={reloadFrom} /> : null}
+      {active === 'next' ? <HomeownerNext detail={detail} session={homeownerSession} onSaved={reloadFrom} /> : null}
       {active === 'packet' ? <PacketRead detail={detail} meta={meta} /> : null}
       {active === 'work' ? <ProWork detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
       {active === 'activity' ? <ActivityList detail={detail} meta={meta} /> : null}
@@ -168,7 +180,7 @@ export function PacketPage({ id, homeownerView }) {
   );
 }
 
-function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onOpenChecklist }) {
+function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onOpenChecklist, onOpenFiles, onOpenInsurance, onOpenLetters }) {
   const { packet } = detail;
   const [form, setForm] = useState(() => ({
     address: packet.address,
@@ -236,6 +248,7 @@ function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onO
   }
 
   const reviewed = detail.checklist.filter((item) => item.status !== 'open').length;
+  const insuranceCount = detail.documents.filter((doc) => (meta.insurance_doc_kinds || []).includes(doc.kind)).length;
 
   return (
     <div className="stack">
@@ -245,11 +258,35 @@ function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onO
           Review or edit figures
         </button>
       </div>
-      <MaterialsCard detail={detail} meta={meta} onEdit={onOpenChecklist} />
+      <section className="section">
+        <h2>Packet contents</h2>
+        <ul className="quick-links">
+          <li>
+            <button className="text-btn" type="button" onClick={onOpenChecklist}>
+              Inspection · {reviewed} of {detail.checklist.length} reviewed
+            </button>
+          </li>
+          <li>
+            <button className="text-btn" type="button" onClick={onOpenFiles}>
+              Files · {detail.photos.length} photos, {detail.documents.length} documents
+            </button>
+          </li>
+          <li>
+            <button className="text-btn" type="button" onClick={onOpenInsurance}>
+              Insurance documents · {insuranceCount}
+            </button>
+          </li>
+          <li>
+            <button className="text-btn" type="button" onClick={onOpenLetters}>
+              Carrier correspondence · {detail.correspondence.length}
+            </button>
+          </li>
+        </ul>
+      </section>
       <section className="section">
         <h2>Contractor facts</h2>
         <p className="hint">
-          Checklist {reviewed} of {detail.checklist.length} reviewed. State stays {packet.state_name} so the homeowner guide does not change.
+          Property and claim status. Inspection notes, the ITEL report, and shingle size are on the Inspection tab. State stays {packet.state_name} so the homeowner guide does not change.
         </p>
         <div className="actions">
           {packet.milestone === 'inspection' ? (
@@ -263,6 +300,9 @@ function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onO
             </button>
           ) : null}
         </div>
+        {packet.milestone === 'sent_to_insurer' ? (
+          <p className="hint">The homeowner marked this packet as sent to the insurer. Fact edits still save.</p>
+        ) : null}
         {['pro_authorized', 'in_review', 'resolved'].includes(packet.milestone) ? (
           <p className="hint">The homeowner has moved this file past the contractor milestones. Fact edits still save. The milestone is updated by the homeowner’s grant and by the professional they authorized.</p>
         ) : null}
@@ -312,15 +352,6 @@ function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onO
             </select>
           </label>
         </div>
-        <label className="field">
-          <span>Additional measurement notes</span>
-          <textarea
-            rows={4}
-            value={form.measurement_notes}
-            onChange={(event) => set('measurement_notes', event.target.value)}
-            placeholder="Optional notes beside the comparison. This field still goes out on webhooks."
-          />
-        </label>
         <ErrorNote>{error}</ErrorNote>
         <button className="btn btn-primary" type="submit" disabled={busy}>
           {busy ? 'Saving…' : 'Save facts'}
@@ -335,11 +366,72 @@ function ChecklistEditor({ detail, session, meta, onSaved }) {
   return (
     <div className="stack">
       <MaterialsCard detail={detail} session={session} meta={meta} editing onSaved={onSaved} />
+      <MeasurementNotes detail={detail} session={session} onSaved={onSaved} />
       <p className="hint">Walk the roof in this order. Save each section when the note is ready. Photos can be tagged to a section from Files.</p>
       {detail.checklist.map((item) => (
         <ChecklistCard key={item.key} item={item} packetId={detail.packet.id} session={session} meta={meta} photos={detail.photos.filter((photo) => photo.tag === item.key)} onSaved={onSaved} />
       ))}
     </div>
+  );
+}
+
+function MeasurementNotes({ detail, session, onSaved }) {
+  const packet = detail.packet;
+  const [notes, setNotes] = useState(packet.measurement_notes);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setNotes(packet.measurement_notes);
+  }, [packet.measurement_notes, packet.updated_at]);
+
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api(`/api/packets/${packet.id}`, {
+        method: 'PATCH',
+        session,
+        body: {
+          address: packet.address,
+          city: packet.city,
+          postal: packet.postal,
+          homeowner_name: packet.homeowner_name,
+          homeowner_email: packet.homeowner_email,
+          homeowner_phone: packet.homeowner_phone,
+          date_of_loss: packet.date_of_loss,
+          carrier_name: packet.carrier_name,
+          carrier_response: packet.carrier_response,
+          measurement_notes: notes,
+        },
+      });
+      onSaved(result, 'Measurement notes saved.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="section" onSubmit={save}>
+      <h2>Measurement notes</h2>
+      <p className="hint">Notes transcribed from the measurement report. These stay with the inspection.</p>
+      <label className="field">
+        <span>Additional measurement notes</span>
+        <textarea
+          rows={4}
+          value={notes}
+          onChange={(event) => setNotes(event.target.value)}
+          placeholder="Optional notes beside the comparison. This field still goes out on webhooks."
+        />
+      </label>
+      <ErrorNote>{error}</ErrorNote>
+      <button className="btn btn-primary" type="submit" disabled={busy}>
+        {busy ? 'Saving…' : 'Save measurement notes'}
+      </button>
+    </form>
   );
 }
 
@@ -811,8 +903,7 @@ function ActivityList({ detail, meta }) {
   );
 }
 
-function HomeownerSummary({ detail, session, meta, onSaved }) {
-  const [editing, setEditing] = useState(false);
+function HomeownerSummary({ detail, meta }) {
   return (
     <div className="stack">
       <section className="section">
@@ -822,12 +913,6 @@ function HomeownerSummary({ detail, session, meta, onSaved }) {
         </p>
       </section>
       <ComparisonCard detail={detail} meta={meta} />
-      <div className="actions">
-        <button className="btn btn-ghost" type="button" onClick={() => setEditing((open) => !open)}>
-          {editing ? 'Close figure editor' : 'Correct a figure'}
-        </button>
-      </div>
-      {editing ? <ComparisonEditor detail={detail} session={session} meta={meta} onSaved={onSaved} /> : null}
       <UploadDigest detail={detail} meta={meta} />
     </div>
   );
@@ -851,21 +936,120 @@ function HomeownerUpload({ detail, session, meta, onSaved }) {
   );
 }
 
+function homeownerStatus(packet) {
+  const steps = packet.progress?.steps || [];
+  const escalated = steps.find((step) => step.key === 'escalated');
+  const sent = steps.find((step) => step.key === 'sent_to_insurer');
+  if (escalated?.done) return `Shared with ${escalated.detail}`;
+  if (sent?.done) return `Sent to your insurer · ${formatWhen(sent.at)}`;
+  return 'Your packet is ready to send';
+}
+
+function applyClaimLine(body, claim) {
+  const line = `Claim number: ${claim.trim() || '(add your claim number)'}`;
+  if (/^Claim number:.*$/m.test(body)) return body.replace(/^Claim number:.*$/m, line);
+  return `${line}\n${body}`;
+}
+
 function HomeownerNext({ detail, session, onSaved }) {
   const { go } = useRoute();
-  const roles = detail.guide.options.map((option) => option.title).join(', ');
+  const packet = detail.packet;
+  const sent = Boolean(packet.sent_to_insurer_at);
+  const [showOptions, setShowOptions] = useState(sent || detail.authorizations.length > 0);
+  const [claim, setClaim] = useState(packet.claim_number || '');
+  const [draft, setDraft] = useState(() => applyClaimLine(detail.carrier_email?.body || '', packet.claim_number || ''));
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setClaim(packet.claim_number || '');
+    setDraft(applyClaimLine(detail.carrier_email?.body || '', packet.claim_number || ''));
+    if (packet.sent_to_insurer_at || detail.authorizations.length > 0) setShowOptions(true);
+  }, [packet.updated_at, packet.sent_to_insurer_at, packet.claim_number, detail.carrier_email?.body, detail.authorizations.length]);
+
+  function onClaim(value) {
+    setClaim(value);
+    setDraft((current) => applyClaimLine(current, value));
+    setCopied(false);
+  }
+
+  async function copyEmail() {
+    const subject = detail.carrier_email?.subject
+      ? detail.carrier_email.subject.replace(/claim .*$/, `claim ${claim.trim() || '(add your claim number)'}`)
+      : `Property documents for ${packet.address}`;
+    const ok = await copyText(`Subject: ${subject}\n\n${draft}`);
+    setCopied(ok);
+  }
+
+  async function markSent() {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api(`/api/packets/${packet.id}/sent-to-insurer`, {
+        method: 'POST',
+        session,
+        body: { claim_number: claim },
+      });
+      setShowOptions(true);
+      onSaved(result, result.already_sent ? 'This packet was already marked as sent to your insurer.' : 'Marked as sent to your insurer.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack">
       <section className="section">
         <h2>Your next step</h2>
-        <p>
-          You can keep this packet and save or print a copy. If you want representation, you can grant read-only access to one of these roles for {detail.guide.state_name}: {roles}. That choice is yours.
-        </p>
-        <button className="btn btn-primary" type="button" onClick={() => go(`${detail.packet.print_path}?plain=1`)}>
-          Save or print your packet
-        </button>
+        <p className="hint">You send the packet. You choose whether to share it.</p>
       </section>
-      <OptionsGuide detail={detail} session={session} onSaved={onSaved} />
+      <section className="section">
+        <p className="kicker">Step 1</p>
+        <h2>Send your packet to your insurance company</h2>
+        <p>
+          This is your documentation. You send it to the insurance company. Download or print the summary, or copy an email you can paste into your own message.
+        </p>
+        <label className="field">
+          <span>Claim number</span>
+          <input value={claim} maxLength={80} onChange={(event) => onClaim(event.target.value)} />
+        </label>
+        <label className="field">
+          <span>Email you can send</span>
+          <textarea className="email-draft" value={draft} onChange={(event) => setDraft(event.target.value)} />
+        </label>
+        <div className="actions">
+          <button className="btn btn-ghost" type="button" onClick={copyEmail}>
+            {copied ? 'Email copied' : 'Copy carrier email'}
+          </button>
+          <button className="btn btn-ghost" type="button" onClick={() => go(`${packet.print_path}?plain=1`)}>
+            Download or print your packet
+          </button>
+        </div>
+        {sent ? (
+          <p className="status-ok">Marked as sent to your insurer · {formatWhen(packet.sent_to_insurer_at)}</p>
+        ) : (
+          <button className="btn btn-primary btn-block" type="button" disabled={busy} onClick={markSent}>
+            Mark as Sent to My Insurer
+          </button>
+        )}
+        <ErrorNote>{error}</ErrorNote>
+      </section>
+      <section className="section">
+        <p className="kicker">Step 2</p>
+        <h2>Denied or unresolved again? Choose a licensed pro</h2>
+        <p>
+          If the insurance company denied the claim or left it unresolved, you can choose whether to share this packet. The choice is yours.
+        </p>
+        {showOptions ? null : (
+          <button className="btn btn-ghost btn-block" type="button" onClick={() => setShowOptions(true)}>
+            Still denied / unresolved — show my options
+          </button>
+        )}
+      </section>
+      {showOptions ? <OptionsGuide detail={detail} session={session} onSaved={onSaved} /> : null}
     </div>
   );
 }
@@ -922,6 +1106,21 @@ function OptionsGuide({ detail, session, onSaved }) {
 
   return (
     <div className="stack">
+      {detail.authorizations.length ? (
+        <section className="section confirm-card">
+          <h2>You shared your packet</h2>
+          <p>You granted read-only access. That choice is yours.</p>
+          <ul className="share-confirm">
+            {detail.authorizations.map((auth) => (
+              <li key={auth.id}>
+                <strong>{auth.role_label}</strong> · {auth.display_name}
+                <span>{formatWhen(auth.granted_at)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="hint">{detail.progress?.privacy_note}</p>
+        </section>
+      ) : null}
       <section className="callout callout-rule">
         <h2>Your decision</h2>
         <p>{guide.hard_rule}</p>

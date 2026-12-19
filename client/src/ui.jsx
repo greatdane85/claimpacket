@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { formatWhen } from './format.js';
 import { useMeta, useRoute, useSession } from './session.jsx';
 
 export function Shell({ children }) {
@@ -115,6 +116,36 @@ export function MiniRail({ current, label }) {
       </span>
       <em>{label}</em>
     </p>
+  );
+}
+
+export function ProgressTimeline({ progress, compact = false }) {
+  const steps = progress?.steps || [];
+  if (!steps.length) return null;
+  const escalated = steps.find((step) => step.key === 'escalated' && step.done);
+  return (
+    <div className={compact ? 'progress-card compact' : 'progress-card'}>
+      <p className="kicker">Homeowner progress</p>
+      <ol className="progress-timeline" aria-label="Homeowner progress">
+        {steps.map((step) => (
+          <li key={step.key} className={step.state || (step.done ? 'done' : '')}>
+            <span>{step.n}</span>
+            <div>
+              <strong>{step.label}</strong>
+              {step.done && step.at ? <time dateTime={step.at}>{formatWhen(step.at)}</time> : null}
+              {step.detail ? <em>{step.detail}</em> : null}
+              {(step.shares || []).map((share) => (
+                <em key={`${share.role}-${share.granted_at}`}>
+                  {share.role_label}
+                  {share.display_name ? ` · ${share.display_name}` : ''} · {formatWhen(share.granted_at)} · {share.status}
+                </em>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {escalated ? <p className="hint">{progress.privacy_note}</p> : null}
+    </div>
   );
 }
 

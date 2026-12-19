@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { formatDay } from '../format.js';
 import { useMeta, useRoute, useSession } from '../session.jsx';
-import { ErrorNote, MiniRail } from '../ui.jsx';
+import { ErrorNote, MiniRail, ProgressTimeline } from '../ui.jsx';
 
 export function DashboardPage() {
   const { session } = useSession();
@@ -151,7 +151,11 @@ export function DashboardPage() {
               <span>{packet.carrier_response_label}</span>
               <span>Loss {formatDay(packet.date_of_loss)}</span>
             </p>
-            <MiniRail current={packet.milestone} label={packet.milestone_label} />
+            {session.role === 'contractor' ? (
+              <ProgressTimeline progress={packet.progress} compact />
+            ) : (
+              <MiniRail current={packet.milestone} label={packet.milestone_label} />
+            )}
             {session.role === 'contractor' ? (
               <p className="progress">
                 Checklist {packet.checklist_reviewed} of {packet.checklist_total} reviewed

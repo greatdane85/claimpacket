@@ -24,6 +24,7 @@ export const PRO_ROLES = ['public_adjuster', 'appraiser', 'attorney'];
 export const MILESTONES = [
   { id: 'inspection', label: 'Inspection' },
   { id: 'packet_ready', label: 'Homeowner Packet Ready' },
+  { id: 'sent_to_insurer', label: 'Sent to Insurer' },
   { id: 'pro_authorized', label: 'Pro Authorized' },
   { id: 'in_review', label: 'In Review' },
   { id: 'resolved', label: 'Resolved' },
@@ -196,6 +197,9 @@ export const FLORIDA_DISCLOSURE =
 
 export const ATTESTATION =
   'I am disinterested and impartial as to this property and the parties. I am not being paid to advocate for one side. This attestation is my own confirmation, not a statement by ClaimPacket.';
+
+export const PROGRESS_PRIVACY =
+  'Private legal and claim communications stay strictly between the homeowner and the professional they chose.';
 
 export const PACKET_DISCLAIMER =
   'This packet collects inspection facts, file names, and homeowner authorizations. It is not an Xactimate estimate, not an EagleView or Hover measurement, not a coverage determination, and not legal advice. Measurements written here were transcribed from an imported report or typed by the user. ClaimPacket did not calculate them.';

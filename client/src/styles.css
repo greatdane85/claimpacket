@@ -216,6 +216,41 @@ fieldset {
 .rail li.done span, .rail li.current span { background: var(--gulf); color: white; border-color: var(--gulf); }
 .rail li.current em { color: var(--ink); }
 
+.progress-card { margin: 14px 0 4px; }
+.progress-card .kicker { margin-bottom: 8px; }
+.progress-timeline { list-style: none; display: grid; gap: 12px; margin: 0; padding: 0; }
+.progress-timeline li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; color: var(--ink-soft); }
+.progress-timeline strong { display: block; color: var(--ink); font-size: 0.98rem; }
+.progress-timeline time, .progress-timeline em { display: block; margin-top: 2px; font-style: normal; font-size: 0.86rem; line-height: 1.35; }
+.progress-timeline span {
+  width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1px solid #cfc3b2; background: white; font-size: 0.8rem; font-weight: 700;
+}
+.progress-timeline li.done span, .progress-timeline li.current span { background: var(--gulf); color: white; border-color: var(--gulf); }
+.progress-timeline li.current strong { color: var(--ink); }
+.progress-card.compact { margin: 8px 0; }
+.progress-card.compact .kicker { font-size: 0.72rem; }
+.progress-card.compact .progress-timeline { gap: 8px; }
+.btn-block { width: 100%; }
+.field textarea.email-draft, .email-draft {
+  width: 100%;
+  min-height: 220px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid #cfc3b2;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.share-confirm { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.share-confirm li { display: grid; gap: 2px; }
+.share-confirm span { color: var(--ink-soft); font-size: 0.88rem; }
+.confirm-card { background: #f4f7f2; }
+
 .packet-hero h1 { max-width: 22ch; }
 .person .btn, .packet-card .btn { width: 100%; }
 .share-box, .callout, .callout-rule, .statute, .status-ok, .form-error {
@@ -256,7 +291,8 @@ fieldset {
 .photo-grid figure { margin: 0; }
 .photo-grid button { padding: 0; border: 0; background: #efe8dc; border-radius: 12px; overflow: hidden; }
 .photo-grid img { aspect-ratio: 4 / 3; object-fit: cover; width: 100%; }
-.file-list, .log { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.quick-links, .file-list, .log { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.quick-links .text-btn { text-align: left; justify-content: flex-start; }
 .file-list li, .log li { display: grid; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .file-btn {
   position: relative;
