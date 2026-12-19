@@ -777,43 +777,70 @@ export function PhotoFolder({ photos }) {
   );
 }
 
-export function UploadDigest({ detail, meta }) {
-  const insurance = new Set(meta.insurance_doc_kinds || []);
-  const carrierDocs = detail.documents.filter((doc) => insurance.has(doc.kind) || doc.kind === 'correspondence');
-  const otherDocs = detail.documents.filter((doc) => !insurance.has(doc.kind) && doc.kind !== 'correspondence');
+export function CompactFileList({ documents, showMeta = false }) {
   return (
-    <section className="section">
+    <ul className="file-list dense">
+      {documents.map((doc) => (
+        <li key={doc.id}>
+          <a href={doc.url} title={doc.original_name}>
+            {doc.original_name}
+          </a>
+          <span className="doc-kind" title={doc.kind_label}>
+            {doc.kind_label}
+          </span>
+          {showMeta ? (
+            <span className="muted">
+              {doc.uploaded_by_name} · {formatWhen(doc.created_at)}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DocGroup({ title, documents, empty, showMeta }) {
+  if (!documents.length) {
+    return (
+      <p className="muted doc-empty-line">
+        {title} · {empty}
+      </p>
+    );
+  }
+  return (
+    <details className="fold doc-fold">
+      <summary>
+        <span className="doc-label">
+          {title} ({documents.length})
+        </span>
+      </summary>
+      <CompactFileList documents={documents} showMeta={showMeta} />
+    </details>
+  );
+}
+
+export function DocumentGroups({ documents, meta, showMeta = false }) {
+  const insurance = new Set(meta?.insurance_doc_kinds || []);
+  const carrierDocs = documents.filter((doc) => insurance.has(doc.kind) || doc.kind === 'correspondence');
+  const reportDocs = documents.filter((doc) => !insurance.has(doc.kind) && doc.kind !== 'correspondence');
+  return (
+    <div className="doc-groups">
+      <DocGroup title="Insurance and carrier files" documents={carrierDocs} empty="No insurance documents yet." showMeta={showMeta} />
+      <DocGroup title="Reports" documents={reportDocs} empty="No other files yet." showMeta={showMeta} />
+    </div>
+  );
+}
+
+export function UploadDigest({ detail, meta }) {
+  const letters = (detail.correspondence || []).slice(0, 3);
+  return (
+    <section className="section doc-folder">
       <h2>Documents</h2>
-      <h3>Insurance and carrier files</h3>
-      {carrierDocs.length ? (
-        <ul className="file-list">
-          {carrierDocs.map((doc) => (
-            <li key={doc.id}>
-              <a href={doc.url}>{doc.original_name}</a>
-              <span>{doc.kind_label}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted">No insurance documents yet.</p>
-      )}
-      <h3>Reports</h3>
-      {otherDocs.length ? (
-        <ul className="file-list">
-          {otherDocs.map((doc) => (
-            <li key={doc.id}>
-              <a href={doc.url}>{doc.original_name}</a>
-              <span>{doc.kind_label}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted">No other files yet.</p>
-      )}
-      {(detail.correspondence || []).length ? (
+      <DocumentGroups documents={detail.documents} meta={meta} />
+      {letters.length ? (
         <>
           <h3>Recent letters</h3>
-          <CorrespondenceList entries={(detail.correspondence || []).slice(0, 3)} />
+          <CorrespondenceList entries={letters} />
         </>
       ) : null}
     </section>

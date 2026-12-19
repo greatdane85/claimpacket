@@ -113,6 +113,13 @@ check(fs.readFileSync(path.join(root, 'client/src/pages/Dashboard.jsx'), 'utf8')
 const recordsUi = fs.readFileSync(path.join(root, 'client/src/pages/Records.jsx'), 'utf8');
 const styles = fs.readFileSync(path.join(root, 'client/src/styles.css'), 'utf8');
 check(recordsUi.includes('Photos ({photos.length})') && recordsUi.includes('photo-folder-box'), 'photo folder box');
+check(recordsUi.includes('<h2>Documents</h2>') && recordsUi.includes('Recent letters'), 'homeowner documents heading and recent letters stay');
+check(
+  recordsUi.includes('Insurance and carrier files') && recordsUi.includes('title="Reports"') && recordsUi.includes('doc-fold') && recordsUi.includes('{title} ({documents.length})'),
+  'document categories collapse into counted disclosure rows'
+);
+check(styles.includes('.doc-fold') && styles.includes('.file-list.dense'), 'document rows use the dense folder styles');
+check(packetUi.includes('grouped={role === \'contractor\'}') && packetUi.includes('DocumentGroups'), 'contractor files tab uses the compact document groups');
 check(recordsUi.includes('+ Log email or letter') && recordsUi.includes('+ Upload insurance doc'), 'letter and insurance forms stay collapsed');
 check(packetUi.includes('PhotoFolder'), 'photo folder is on the packet views');
 check(styles.includes('overflow-x: hidden') && styles.includes('min-width: 0') && styles.includes('text-overflow: ellipsis'), 'mobile containment rules');
