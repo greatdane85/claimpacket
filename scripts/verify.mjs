@@ -138,6 +138,10 @@ check(
   'CRM bridge tab is hidden for the homeowner role and for /h/ links'
 );
 check(shell.includes('homeownerScreen') && shell.indexOf('CRM bridge') > shell.indexOf('homeownerScreen'), 'CRM bridge is inside the homeowner-screen guard');
+check(
+  shell.includes("const privateHomeownerLink = path.startsWith('/h/')") && shell.includes("privateHomeownerLink ? 'app homeowner-app'"),
+  'zero-chrome homeowner shell is only for /h/ share links'
+);
 
 const eagleText = `EagleView PremiumReport
 Total Roof Area: 2,840 sq ft

@@ -7,9 +7,10 @@ export function Shell({ children }) {
   const { go, path } = useRoute();
   const meta = useMeta();
   const homeownerScreen = session.role === 'homeowner' || path.startsWith('/h/');
+  const privateHomeownerLink = path.startsWith('/h/');
 
   return (
-    <div className={homeownerScreen ? 'app homeowner-app' : 'app'}>
+    <div className={privateHomeownerLink ? 'app homeowner-app' : 'app'}>
       <a className="skip" href="#content">
         Skip to content
       </a>
