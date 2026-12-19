@@ -43,14 +43,31 @@ function formatFeet(value) {
 }
 
 function Gap({ value, money = false }) {
+  if (value == null || value === '') return <strong className="gap-pill pending">—</strong>;
   const text = money ? formatMoneyGap(value) : formatSqGap(value);
-  const apart = value != null && Number(value) !== 0;
+  const apart = Number(value) !== 0;
   return <strong className={apart ? 'gap-pill apart' : 'gap-pill zero'}>{text}</strong>;
 }
 
 function AutoBadge({ block }) {
   if (!block?.auto || !block.source) return null;
   return <p className="auto-badge">Auto-pulled from {block.source}</p>;
+}
+
+function autoSourceCount(comparison) {
+  return [comparison?.measurement, comparison?.contractor, comparison?.carrier].filter((block) => block?.auto && block?.source).length;
+}
+
+function sourceNames(comparison) {
+  return [comparison?.measurement, comparison?.contractor, comparison?.carrier].map((block) => block?.source).filter(Boolean);
+}
+
+function flagGaps(flagList, contractor, carrier) {
+  return flagList.filter((flag) => {
+    const left = contractor?.flags?.[flag.id];
+    const right = carrier?.flags?.[flag.id];
+    return (left === true || left === false) && (right === true || right === false) && left !== right;
+  });
 }
 
 function FlagMark({ value }) {
@@ -79,11 +96,9 @@ export function ComparisonCard({ detail, meta }) {
     <section className="section comparison-card">
       <h2>Estimate & measurement comparison</h2>
       <p className="hint">A gap is the difference between the figures on this packet.</p>
-      <div className="badge-row">
-        <AutoBadge block={measurement} />
-        <AutoBadge block={contractor} />
-        <AutoBadge block={carrier} />
-      </div>
+      {autoSourceCount(comparison) ? (
+        <p className="hint micro">Auto-pulled from {autoSourceCount(comparison)} PDF{autoSourceCount(comparison) === 1 ? '' : 's'}.</p>
+      ) : null}
 
       <h3>Squares</h3>
       <div className="metric-grid cols-3">
@@ -204,6 +219,118 @@ export function ComparisonCard({ detail, meta }) {
       </details>
       <p className="disclaimer micro">{detail.comparison_disclaimer}</p>
     </section>
+  );
+}
+
+export function HomeownerComparison({ detail, meta }) {
+  const comparison = detail.comparison;
+  if (!comparison) return <p className="muted">No comparison figures on this packet yet.</p>;
+  const { measurement, contractor, carrier } = comparison;
+  const deltas = detail.deltas || {};
+  const flagList = meta?.scope_flags || [
+    { id: 'drip_edge', label: 'Drip edge' },
+    { id: 'ice_water', label: 'Ice & water' },
+    { id: 'starter', label: 'Starter' },
+    { id: 'ridge_cap', label: 'Ridge cap' },
+    { id: 'steep_high', label: 'Steep / high' },
+    { id: 'overhead_profit', label: 'O&P' },
+  ];
+  const gaps = flagGaps(flagList, contractor, carrier);
+  const comparedFlags = flagList.filter((flag) => {
+    const left = contractor?.flags?.[flag.id];
+    const right = carrier?.flags?.[flag.id];
+    return (left === true || left === false) && (right === true || right === false);
+  });
+  const sources = sourceNames(comparison);
+  const measured = formatSquares(measurement.squares);
+  const allowed = formatSquares(carrier.squares);
+  const contractorMoney = formatMoney(contractor.rcv);
+  const insurerMoney = formatMoney(carrier.rcv);
+
+  return (
+    <div className="sum-card">
+      <div className="sum-row">
+        <div>
+          <span>Roof size</span>
+          <strong>
+            {measured} measured vs {allowed} allowed
+          </strong>
+        </div>
+        <Gap value={deltas.squares_carrier_vs_measurement} />
+      </div>
+      <div className="sum-row">
+        <div>
+          <span>Repair total</span>
+          <strong>
+            {contractorMoney} contractor vs {insurerMoney} insurer
+          </strong>
+        </div>
+        <Gap value={deltas.rcv_carrier_vs_contractor} money />
+      </div>
+      <div className="sum-row">
+        <div>
+          <span>Missing items</span>
+          <strong>
+            {comparedFlags.length
+              ? gaps.length
+                ? `${gaps.length} gap${gaps.length === 1 ? '' : 's'} (${gaps.map((flag) => flag.label).join(', ')})`
+                : 'None'
+              : 'Not compared yet'}
+          </strong>
+        </div>
+      </div>
+      <details className="sum-more">
+        <summary>See full breakdown</summary>
+        <h3>Carrier breakdown</h3>
+        <dl className="facts">
+          <div>
+            <dt>Carrier RCV</dt>
+            <dd>{formatMoney(carrier.rcv)}</dd>
+          </div>
+          <div>
+            <dt>Recoverable depreciation</dt>
+            <dd>{formatMoney(carrier.recoverable_depreciation)}</dd>
+          </div>
+          <div>
+            <dt>Non-recoverable depreciation</dt>
+            <dd>{formatMoney(carrier.non_recoverable_depreciation)}</dd>
+          </div>
+          <div>
+            <dt>Deductible</dt>
+            <dd>{formatMoney(carrier.deductible)}</dd>
+          </div>
+          <div>
+            <dt>Net ACV</dt>
+            <dd>{formatMoney(carrier.acv)}</dd>
+          </div>
+        </dl>
+        <h3>Key line items</h3>
+        <ul className="flag-list">
+          <li className="flag-head">
+            <span>Line item</span>
+            <span>Estimate</span>
+            <span>Carrier</span>
+          </li>
+          {flagList.map((flag) => {
+            const left = contractor.flags?.[flag.id];
+            const right = carrier.flags?.[flag.id];
+            const gap = (left === true || left === false) && (right === true || right === false) && left !== right;
+            return (
+              <li key={flag.id}>
+                <span>
+                  {flag.label}
+                  {gap ? <em className="gap-note">Gap</em> : null}
+                </span>
+                <FlagMark value={left} />
+                <FlagMark value={right} />
+              </li>
+            );
+          })}
+        </ul>
+        {sources.length ? <p className="hint micro">Sources: {sources.join(' · ')}</p> : null}
+        <p className="disclaimer micro">{detail.comparison_disclaimer}</p>
+      </details>
+    </div>
   );
 }
 

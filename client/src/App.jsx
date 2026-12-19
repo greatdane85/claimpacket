@@ -13,7 +13,7 @@ function Routes() {
   if (route.name === 'new') return <NewPacketPage />;
   if (route.name === 'bridge') return <BridgePage />;
   if (route.name === 'print') return <PrintPage id={route.id} />;
-  if (route.name === 'packet') return <PacketPage id={route.id} homeownerView={!!route.homeowner} />;
+  if (route.name === 'packet') return <PacketPage id={route.id} homeownerView={!!route.homeowner} reportView={!!route.report} />;
   return (
     <section className="page-head">
       <p className="kicker">Missing page</p>

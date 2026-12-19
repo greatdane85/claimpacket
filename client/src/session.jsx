@@ -151,6 +151,8 @@ export function matchRoute(path) {
   if (match) return { name: 'print', id: decodeURIComponent(match[1]) };
   match = path.match(/^\/packets\/([^/]+)\/?$/);
   if (match) return { name: 'packet', id: decodeURIComponent(match[1]) };
+  match = path.match(/^\/h\/([^/]+)\/report\/?$/);
+  if (match) return { name: 'packet', id: decodeURIComponent(match[1]), homeowner: true, report: true };
   match = path.match(/^\/h\/([^/]+)\/?$/);
   if (match) return { name: 'packet', id: decodeURIComponent(match[1]), homeowner: true };
   return { name: 'missing' };

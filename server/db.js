@@ -403,7 +403,7 @@ export function packetDetail(db, idOrShort) {
     .map(shapeDoc);
   const authorizations = db
     .prepare(
-      `SELECT a.*, pr.firm, pr.city AS pro_city, pr.license_label, pr.is_sample AS pro_sample
+      `SELECT a.*, pr.firm, pr.city AS pro_city, pr.phone AS pro_phone, pr.email AS pro_email, pr.license_label, pr.is_sample AS pro_sample
        FROM authorizations a
        LEFT JOIN professionals pr ON pr.id = a.professional_id
        WHERE a.packet_id = ?
@@ -420,6 +420,8 @@ export function packetDetail(db, idOrShort) {
       display_name: a.display_name,
       firm: a.firm || '',
       city: a.pro_city || '',
+      phone: a.pro_phone || '',
+      email: a.pro_email || '',
       license_label: a.license_label || '',
       is_sample: a.professional_id ? !!a.pro_sample : false,
       granted_at: a.granted_at,

@@ -9,7 +9,7 @@ export function Shell({ children }) {
   const homeownerScreen = session.role === 'homeowner' || path.startsWith('/h/');
 
   return (
-    <>
+    <div className={homeownerScreen ? 'app homeowner-app' : 'app'}>
       <a className="skip" href="#content">
         Skip to content
       </a>
@@ -71,7 +71,7 @@ export function Shell({ children }) {
         <p>{meta.product_line}</p>
         <p>Directory names are sample listings for the demo. They are not referrals and not endorsements.</p>
       </footer>
-    </>
+    </div>
   );
 }
 
@@ -159,7 +159,7 @@ export function Field({ label, children, hint }) {
   );
 }
 
-export function Modal({ open, title, children, onClose }) {
+export function Modal({ open, title, children, onClose, className = '' }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -172,13 +172,18 @@ export function Modal({ open, title, children, onClose }) {
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={`modal ${className}`.trim()}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
     >
-      <h2>{title}</h2>
+      <div className="modal-head">
+        <h2>{title}</h2>
+        <button className="btn btn-ghost btn-small" type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
       {children}
     </dialog>
   );

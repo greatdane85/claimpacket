@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { actorLabel, copyText, formatDay, formatWhen } from '../format.js';
 import { useMeta, useRoute, useSession } from '../session.jsx';
 import { CopyLine, ErrorNote, Modal, ProgressTimeline } from '../ui.jsx';
-import { ComparisonCard, ComparisonEditor, CorrespondenceDesk, InsuranceDesk, MaterialsCard, PhotoFolder, UploadDigest } from './Records.jsx';
+import { ComparisonCard, ComparisonEditor, CorrespondenceDesk, HomeownerComparison, InsuranceDesk, MaterialsCard, PhotoFolder } from './Records.jsx';
 
 const TABS = {
   contractor: [
@@ -20,7 +20,7 @@ const TABS = {
   ],
 };
 
-export function PacketPage({ id, homeownerView }) {
+export function PacketPage({ id, homeownerView, reportView = false }) {
   const { session } = useSession();
   const meta = useMeta();
   const { go } = useRoute();
@@ -86,6 +86,19 @@ export function PacketPage({ id, homeownerView }) {
         }
       : session;
 
+  if (presentation === 'homeowner') {
+    return (
+      <article className="packet">
+        {banner ? (
+          <p className="status-ok" role="status">
+            {banner}
+          </p>
+        ) : null}
+        <HomeownerView detail={detail} meta={meta} session={homeownerSession} onSaved={reloadFrom} reportView={reportView} />
+      </article>
+    );
+  }
+
   return (
     <article className="packet">
       <header className="packet-hero">
@@ -94,7 +107,7 @@ export function PacketPage({ id, homeownerView }) {
         </p>
         <div className="hero-title">
           <h1>{packet.address}</h1>
-          <span className="status-pill">{presentation === 'homeowner' ? homeownerStatus(packet) : packet.milestone_label}</span>
+          <span className="status-pill">{packet.milestone_label}</span>
         </div>
         <p className="lede">
           {packet.homeowner_name} · {packet.city}, {packet.state} {packet.postal}
@@ -107,14 +120,7 @@ export function PacketPage({ id, homeownerView }) {
         </p>
       ) : null}
 
-      {presentation === 'homeowner' ? (
-        <div className="stack">
-          <HomeownerSummary detail={detail} meta={meta} session={homeownerSession} onSaved={reloadFrom} />
-          <HomeownerNext detail={detail} session={homeownerSession} onSaved={reloadFrom} />
-        </div>
-      ) : (
-        <>
-          <div className="tabs" role="tablist" aria-label="Packet sections">
+      <div className="tabs" role="tablist" aria-label="Packet sections">
             {tabs.map(([key, label]) => (
               <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? 'on' : ''} onClick={() => setTab(key)}>
                 {label}
@@ -133,8 +139,6 @@ export function PacketPage({ id, homeownerView }) {
           {active === 'packet' ? <PacketRead detail={detail} meta={meta} /> : null}
           {active === 'work' ? <ProWork detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
           {active === 'activity' ? <ActivityList detail={detail} meta={meta} /> : null}
-        </>
-      )}
     </article>
   );
 }
@@ -841,61 +845,288 @@ function ActivityList({ detail, meta, plain = false }) {
   );
 }
 
-function HomeownerSummary({ detail, meta, session, onSaved }) {
+const HOMEOWNER_TABS = [
+  ['overview', 'Overview'],
+  ['report', 'Report'],
+  ['files', 'Files'],
+  ['help', 'Help'],
+];
+
+function contractorOnPacket(detail) {
+  const hit = [...(detail.activity || [])].reverse().find((item) => item.actor_role === 'contractor' && item.actor_name);
+  return (hit?.actor_name || 'Your contractor').replace(/\s*\(demo\)\s*$/i, '');
+}
+
+function guessAdjusterEmail(detail) {
+  const blobs = (detail.correspondence || []).map((entry) => `${entry.sender} ${entry.body}`);
+  for (const blob of blobs) {
+    const match = String(blob).match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    if (match) return match[0];
+  }
+  return 'adjuster@insurer.com';
+}
+
+function reportSubject(packet, claim) {
+  const number = claim.trim() || packet.claim_number || '—';
+  return `Claim #${number} — Inspection Report & Documentation (${packet.address})`;
+}
+
+function reportBody(detail, claim) {
+  const packet = detail.packet;
+  const comparison = detail.comparison || {};
+  const deltas = detail.deltas || {};
+  const materials = detail.materials || {};
+  const notes = (detail.checklist || []).filter((item) => item.notes).map((item) => `- ${item.title}: ${item.notes}`);
+  const files = (detail.documents || []).map((doc) => `- ${doc.kind_label}: ${doc.original_name}`);
+  const reportUrl = `${window.location.origin}/h/${packet.short_id}/report`;
+  return [
+    'Hello,',
+    '',
+    `I am sending my property report for ${packet.address}, ${packet.city}, ${packet.state} ${packet.postal}.`,
+    `Claim number: ${claim.trim() || packet.claim_number || '(add your claim number)'}`,
+    `Date of loss: ${packet.date_of_loss || ''}`,
+    packet.carrier_name ? `Insurance company: ${packet.carrier_name}` : '',
+    '',
+    'This note is from me, the homeowner. It gathers the inspection notes, roof measurements, comparison figures, photos, and file names already on my packet.',
+    '',
+    materials.shingle_exposure || materials.shingle_length
+      ? `Shingle size: ${materials.shingle_exposure || '—'} exposure, ${materials.shingle_length || '—'} overall length.`
+      : '',
+    comparison.measurement?.squares != null ? `Roof size: ${comparison.measurement.squares} sq measured, ${comparison.carrier?.squares ?? '—'} sq allowed.` : '',
+    deltas.squares_carrier_vs_measurement != null ? `Roof size gap: ${deltas.squares_carrier_vs_measurement} sq.` : '',
+    comparison.contractor?.rcv != null ? `Repair total: $${comparison.contractor.rcv} contractor, $${comparison.carrier?.rcv ?? '—'} insurer.` : '',
+    '',
+    notes.length ? 'Inspection notes:' : '',
+    ...notes,
+    '',
+    files.length ? 'Files on the packet:' : 'Files on the packet: none yet.',
+    ...files,
+    '',
+    `Full report: ${reportUrl}`,
+    '',
+    packet.homeowner_name || '',
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+function HomeownerView({ detail, meta, session, onSaved, reportView }) {
+  const [tab, setTab] = useState(reportView ? 'report' : 'overview');
+  const [sendOpen, setSendOpen] = useState(false);
+
+  useEffect(() => {
+    if (reportView) setTab('report');
+  }, [reportView]);
+
+  return (
+    <div className="ho-page">
+      <header className="ho-top">
+        <h1>{detail.packet.address}</h1>
+        <p className="ho-sub">
+          {detail.packet.claim_number ? `Claim ${detail.packet.claim_number}` : 'Claim number not added'}
+          {detail.packet.carrier_name ? ` · ${detail.packet.carrier_name}` : ''}
+        </p>
+        <span className="ho-status">{homeownerStatus(detail.packet)}</span>
+      </header>
+      <nav className="ho-tabs" role="tablist" aria-label="Homeowner sections">
+        {HOMEOWNER_TABS.map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? 'on' : ''} onClick={() => setTab(key)}>
+            {label}
+          </button>
+        ))}
+      </nav>
+      {tab === 'overview' ? (
+        <HomeownerOverview detail={detail} meta={meta} onSend={() => setSendOpen(true)} onHelp={() => setTab('help')} onReport={() => setTab('report')} />
+      ) : null}
+      {tab === 'report' ? <HomeownerReport detail={detail} meta={meta} /> : null}
+      {tab === 'files' ? <HomeownerFiles detail={detail} meta={meta} session={session} onSaved={onSaved} /> : null}
+      {tab === 'help' ? <HomeownerNext detail={detail} session={session} onSaved={onSaved} onOpenSend={() => setSendOpen(true)} /> : null}
+      <nav className="ho-bottom" aria-label="Homeowner sections">
+        {HOMEOWNER_TABS.map(([key, label]) => (
+          <button key={key} type="button" className={tab === key ? 'on' : ''} onClick={() => setTab(key)}>
+            <TabIcon name={key} />
+            {label}
+          </button>
+        ))}
+      </nav>
+      <SendReportSheet open={sendOpen} detail={detail} session={session} onSaved={onSaved} onClose={() => setSendOpen(false)} onOpenReport={() => setTab('report')} />
+    </div>
+  );
+}
+
+function TabIcon({ name }) {
+  const paths = {
+    overview: 'M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-5H10v5H5a1 1 0 0 1-1-1z',
+    report: 'M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm7 1.5V8h3.5',
+    files: 'M4 7h6l2 2h8v10H4z',
+    help: 'M12 21a9 9 0 1 0-9-9 9 9 0 0 0 9 9zm0-13a2.4 2.4 0 0 1 1.6 4.2c-.5.4-.8.8-.8 1.4V14M12 17h.01',
+  };
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+function HomeownerOverview({ detail, meta, onSend, onHelp, onReport }) {
+  const packet = detail.packet;
+  const sent = Boolean(packet.sent_to_insurer_at);
+  const contractor = contractorOnPacket(detail);
+  return (
+    <div className="stack">
+      <section className="ho-hero">
+        <span className="ho-hero-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" />
+          </svg>
+        </span>
+        <h2>{sent ? 'Report Sent to Adjuster' : 'Your Claim Report is Ready'}</h2>
+        <p>Includes your inspection, roof measurements, comparison, and all photos.</p>
+        <button className="ho-hero-btn" type="button" onClick={onSend}>
+          Send Report to Adjuster
+        </button>
+        <button className="ho-hero-link" type="button" onClick={onReport}>
+          Preview report
+        </button>
+      </section>
+      <section className="ho-card">
+        <h2>Summary</h2>
+        <HomeownerComparison detail={detail} meta={meta} />
+      </section>
+      <section className="ho-card">
+        <h2>Your claim team</h2>
+        <div className="ho-person">
+          <strong>{contractor}</strong>
+          <span>Contractor</span>
+        </div>
+        {detail.authorizations.map((auth) => (
+          <div key={auth.id} className="ho-person">
+            <strong>{auth.display_name}</strong>
+            <span>{auth.role_label}</span>
+            {auth.email || auth.phone ? (
+              <a href={auth.email ? `mailto:${auth.email}` : `tel:${auth.phone}`}>Contact</a>
+            ) : null}
+          </div>
+        ))}
+        <button className="btn btn-ghost" type="button" onClick={onHelp}>
+          Need help?
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function HomeownerFiles({ detail, meta, session, onSaved }) {
   const kinds = meta.homeowner_upload_kinds || [];
   return (
     <div className="stack">
-      <ComparisonCard detail={detail} meta={meta} />
-      {detail.photos.length ? <PhotoFolder photos={detail.photos} /> : null}
-      <UploadDigest detail={detail} meta={meta} />
+      <PhotoFolder photos={detail.photos} />
+      <DocumentList title="Reports and insurance docs" documents={detail.documents} />
       <InsuranceDesk detail={detail} session={session} meta={meta} onSaved={onSaved} kinds={kinds} collapsed title="+ Upload insurance doc" />
     </div>
   );
 }
 
-function homeownerStatus(packet) {
-  const steps = packet.progress?.steps || [];
-  const escalated = steps.find((step) => step.key === 'escalated');
-  const sent = steps.find((step) => step.key === 'sent_to_insurer');
-  if (escalated?.done) return 'Shared with a professional';
-  if (sent?.done) return 'Sent to insurer';
-  return 'Ready to send';
-}
-
-function applyClaimLine(body, claim) {
-  const line = `Claim number: ${claim.trim() || '(add your claim number)'}`;
-  if (/^Claim number:.*$/m.test(body)) return body.replace(/^Claim number:.*$/m, line);
-  return `${line}\n${body}`;
-}
-
-function HomeownerNext({ detail, session, onSaved }) {
-  const { go } = useRoute();
+function HomeownerReport({ detail, meta }) {
   const packet = detail.packet;
-  const sent = Boolean(packet.sent_to_insurer_at);
-  const [showOptions, setShowOptions] = useState(sent || detail.authorizations.length > 0);
+  const materials = detail.materials || {};
+  return (
+    <article className="stack ho-report">
+      <div className="actions no-print">
+        <button className="btn btn-primary" type="button" onClick={() => window.print()}>
+          Print / Save PDF
+        </button>
+      </div>
+      <section className="ho-card">
+        <p className="kicker">Homeowner report {packet.is_sample ? '· Sample' : ''}</p>
+        <h2>{packet.address}</h2>
+        <p>
+          {packet.homeowner_name} · {packet.city}, {packet.state_name} {packet.postal}
+        </p>
+        <dl className="facts">
+          <div>
+            <dt>Claim number</dt>
+            <dd>{packet.claim_number || '—'}</dd>
+          </div>
+          <div>
+            <dt>Date of loss</dt>
+            <dd>{formatDay(packet.date_of_loss)}</dd>
+          </div>
+          <div>
+            <dt>Insurer</dt>
+            <dd>
+              {packet.carrier_name || '—'} · {packet.carrier_response_label}
+            </dd>
+          </div>
+        </dl>
+        <p className="disclaimer micro">You send this report. It records inspection facts and file names. It is not a coverage opinion or legal advice.</p>
+      </section>
+      <section className="ho-card">
+        <h2>Inspection and shingle size</h2>
+        <div className="shingle-hero">
+          <div>
+            <span>Shingle exposure</span>
+            <strong>{materials.shingle_exposure || '—'}</strong>
+          </div>
+          <div>
+            <span>Overall length</span>
+            <strong>{materials.shingle_length || '—'}</strong>
+          </div>
+        </div>
+        <p>
+          {materials.shingle_type || 'Shingle type not recorded'}
+          {materials.itel_report_number ? ` · ITEL ${materials.itel_report_number}` : ''}
+          {materials.itel_product ? ` · ${materials.itel_product}` : ''}
+          {materials.itel_availability_label ? ` · ${materials.itel_availability_label}` : ''}
+        </p>
+        <ul className="file-list">
+          {detail.checklist.map((item) => (
+            <li key={item.key}>
+              <strong>
+                {item.title} · {meta.check_status.find((status) => status.id === item.status)?.label}
+              </strong>
+              <span>{item.notes || 'No note.'}</span>
+            </li>
+          ))}
+        </ul>
+        {packet.measurement_notes ? <p className="preserve">{packet.measurement_notes}</p> : null}
+      </section>
+      <section className="ho-card">
+        <h2>Estimate summary</h2>
+        <HomeownerComparison detail={detail} meta={meta} />
+      </section>
+      <PhotoFolder photos={detail.photos} />
+      <DocumentList title="Attached files" documents={detail.documents} />
+    </article>
+  );
+}
+
+function SendReportSheet({ open, detail, session, onSaved, onClose, onOpenReport }) {
+  const packet = detail.packet;
+  const [email, setEmail] = useState(() => guessAdjusterEmail(detail));
   const [claim, setClaim] = useState(packet.claim_number || '');
-  const [draft, setDraft] = useState(() => applyClaimLine(detail.carrier_email?.body || '', packet.claim_number || ''));
+  const [subject, setSubject] = useState(() => reportSubject(packet, packet.claim_number || ''));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [askMark, setAskMark] = useState(false);
 
   useEffect(() => {
+    setEmail(guessAdjusterEmail(detail));
     setClaim(packet.claim_number || '');
-    setDraft(applyClaimLine(detail.carrier_email?.body || '', packet.claim_number || ''));
-    if (packet.sent_to_insurer_at || detail.authorizations.length > 0) setShowOptions(true);
-  }, [packet.updated_at, packet.sent_to_insurer_at, packet.claim_number, detail.carrier_email?.body, detail.authorizations.length]);
+    setSubject(reportSubject(packet, packet.claim_number || ''));
+  }, [packet.updated_at, packet.claim_number, detail.correspondence]);
 
-  function onClaim(value) {
-    setClaim(value);
-    setDraft((current) => applyClaimLine(current, value));
-    setCopied(false);
+  const body = reportBody(detail, claim);
+  const photos = detail.photos.length;
+  const files = detail.documents.length;
+
+  function mailHref() {
+    return `mailto:${email.trim()}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   }
 
   async function copyEmail() {
-    const subject = detail.carrier_email?.subject
-      ? detail.carrier_email.subject.replace(/claim .*$/, `claim ${claim.trim() || '(add your claim number)'}`)
-      : `Property documents for ${packet.address}`;
-    const ok = await copyText(`Subject: ${subject}\n\n${draft}`);
+    const ok = await copyText(`To: ${email.trim()}\nSubject: ${subject}\n\n${body}`);
     setCopied(ok);
   }
 
@@ -908,8 +1139,8 @@ function HomeownerNext({ detail, session, onSaved }) {
         session,
         body: { claim_number: claim },
       });
-      setShowOptions(true);
-      onSaved(result, result.already_sent ? 'This packet was already marked as sent to your insurer.' : 'Marked as sent to your insurer.');
+      setAskMark(false);
+      onSaved(result, result.already_sent ? 'This report was already marked as sent.' : 'Marked as sent to your adjuster.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -918,41 +1149,87 @@ function HomeownerNext({ detail, session, onSaved }) {
   }
 
   return (
+    <Modal open={open} title="Send Report to Adjuster" onClose={onClose} className="sheet">
+      <div className="sheet-body">
+        <p className="hint">You send this report to your adjuster.</p>
+        <p className="ho-badge">
+          Inspection & shingle specs · Comparison · {photos} photo{photos === 1 ? '' : 's'} · {files} file{files === 1 ? '' : 's'}
+        </p>
+        <label className="field">
+          <span>Adjuster email</span>
+          <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="adjuster@insurer.com" />
+        </label>
+        <label className="field">
+          <span>Claim number</span>
+          <input value={claim} maxLength={80} onChange={(event) => setClaim(event.target.value)} />
+        </label>
+        <div className="actions">
+          <a className="btn btn-primary" href={mailHref()} onClick={() => setAskMark(true)}>
+            Email Report to Adjuster
+          </a>
+          <button
+            className="btn btn-ghost"
+            type="button"
+            onClick={() => {
+              onOpenReport();
+              onClose();
+            }}
+          >
+            Open / Save PDF Report
+          </button>
+        </div>
+        {packet.sent_to_insurer_at ? <p className="status-ok">Marked as sent · {formatWhen(packet.sent_to_insurer_at)}</p> : null}
+        <button className={`btn btn-block ${askMark && !packet.sent_to_insurer_at ? 'btn-primary' : 'btn-ghost'}`} type="button" disabled={busy} onClick={markSent}>
+          {busy ? 'Saving…' : 'Mark as Sent to Adjuster'}
+        </button>
+        {askMark && !packet.sent_to_insurer_at ? <p className="hint">After the email opens, tap Mark as Sent to Adjuster to record it on your packet.</p> : null}
+        <details className="sum-more">
+          <summary>Edit subject or copy</summary>
+          <label className="field">
+            <span>Subject</span>
+            <input value={subject} onChange={(event) => setSubject(event.target.value)} />
+          </label>
+          <button className="btn btn-ghost btn-block" type="button" onClick={copyEmail}>
+            {copied ? 'Email copied' : 'Copy email text'}
+          </button>
+        </details>
+        <ErrorNote>{error}</ErrorNote>
+      </div>
+    </Modal>
+  );
+}
+
+function homeownerStatus(packet) {
+  const steps = packet.progress?.steps || [];
+  const escalated = steps.find((step) => step.key === 'escalated');
+  const sent = steps.find((step) => step.key === 'sent_to_insurer');
+  if (escalated?.done) return 'Shared with a professional';
+  if (sent?.done) return 'Sent to insurer';
+  return 'Ready to send';
+}
+
+function HomeownerNext({ detail, session, onSaved, onOpenSend }) {
+  const packet = detail.packet;
+  const sent = Boolean(packet.sent_to_insurer_at);
+  const [showOptions, setShowOptions] = useState(sent || detail.authorizations.length > 0);
+
+  useEffect(() => {
+    if (packet.sent_to_insurer_at || detail.authorizations.length > 0) setShowOptions(true);
+  }, [packet.updated_at, packet.sent_to_insurer_at, detail.authorizations.length]);
+
+  return (
     <div className="stack">
-      <section className="section">
+      <section className="ho-card">
         <h2>Your next step</h2>
         <p className="kicker">Step 1</p>
         <h3>Send your packet to your insurance company</h3>
-        <p className="hint">You send this packet. Copy the email or print the summary.</p>
-        <label className="field">
-          <span>Claim number</span>
-          <input value={claim} maxLength={80} onChange={(event) => onClaim(event.target.value)} />
-        </label>
-        <details className="fold">
-          <summary>Email you can send</summary>
-          <label className="field">
-            <span>Email you can send</span>
-            <textarea className="email-draft" rows={6} value={draft} onChange={(event) => setDraft(event.target.value)} />
-          </label>
-        </details>
-        <div className="actions">
-          <button className="btn btn-ghost" type="button" onClick={copyEmail}>
-            {copied ? 'Email copied' : 'Copy carrier email'}
-          </button>
-          <button className="btn btn-ghost" type="button" onClick={() => go(`${packet.print_path}?plain=1`)}>
-            Download or print your packet
-          </button>
-        </div>
-        {sent ? (
-          <p className="status-ok">Marked as sent to your insurer · {formatWhen(packet.sent_to_insurer_at)}</p>
-        ) : (
-          <button className="btn btn-primary btn-block" type="button" disabled={busy} onClick={markSent}>
-            Mark as Sent to My Insurer
-          </button>
-        )}
-        <ErrorNote>{error}</ErrorNote>
+        <p className="hint">You send this report to your adjuster from the button on Overview.</p>
+        <button className="btn btn-primary" type="button" onClick={onOpenSend}>
+          Send Report to Adjuster
+        </button>
+        {sent ? <p className="status-ok">Marked as sent · {formatWhen(packet.sent_to_insurer_at)}</p> : null}
       </section>
-      <section className="section">
+      <section className="ho-card">
         <p className="kicker">Step 2</p>
         <h3>Still denied or unresolved?</h3>
         <p className="hint">You decide whether to share this packet.</p>
