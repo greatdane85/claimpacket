@@ -2,25 +2,17 @@ import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { actorLabel, copyText, formatDay, formatWhen } from '../format.js';
 import { useMeta, useRoute, useSession } from '../session.jsx';
-import { CopyLine, ErrorNote, MilestoneRail, Modal, ProgressTimeline } from '../ui.jsx';
-import { ComparisonCard, ComparisonEditor, CorrespondenceDesk, InsuranceDesk, MaterialsCard, UploadDigest } from './Records.jsx';
+import { CopyLine, ErrorNote, Modal, ProgressTimeline } from '../ui.jsx';
+import { ComparisonCard, ComparisonEditor, CorrespondenceDesk, InsuranceDesk, MaterialsCard, PhotoFolder, UploadDigest } from './Records.jsx';
 
 const TABS = {
   contractor: [
     ['overview', 'Overview'],
     ['checklist', 'Inspection'],
     ['files', 'Files'],
-    ['compare', 'Compare'],
-    ['insurance', 'Insurance'],
     ['letters', 'Letters'],
-    ['summary', 'Summary'],
-    ['activity', 'Activity'],
   ],
-  homeowner: [
-    ['summary', 'Summary'],
-    ['upload', 'Upload'],
-    ['next', 'Next step'],
-  ],
+  homeowner: [],
   pro: [
     ['packet', 'Packet'],
     ['work', 'Your work'],
@@ -64,7 +56,7 @@ export function PacketPage({ id, homeownerView }) {
   }, [id, session.role, session.actor]);
 
   const tabs = TABS[presentation];
-  const active = tabs.some(([key]) => key === tab) ? tab : tabs[0][0];
+  const active = tabs.some(([key]) => key === tab) ? tab : tabs[0]?.[0] || '';
 
   async function reloadFrom(result, message) {
     setDetail(result);
@@ -98,31 +90,15 @@ export function PacketPage({ id, homeownerView }) {
     <article className="packet">
       <header className="packet-hero">
         <p className="kicker">
-          {packet.is_sample ? 'Sample packet · not a real claim' : 'Property packet'} · {packet.short_id}
+          {packet.is_sample ? 'Sample · not a real claim' : 'Property packet'} · {packet.short_id}
         </p>
-        <h1>{packet.address}</h1>
+        <div className="hero-title">
+          <h1>{packet.address}</h1>
+          <span className="status-pill">{presentation === 'homeowner' ? homeownerStatus(packet) : packet.milestone_label}</span>
+        </div>
         <p className="lede">
-          {packet.city}, {packet.state_name} {packet.postal}
-          <br />
-          {packet.homeowner_name}
-          {packet.carrier_name ? ` · ${packet.carrier_name}` : ''} · {packet.carrier_response_label}
-          {' · '}Loss {formatDay(packet.date_of_loss)}
+          {packet.homeowner_name} · {packet.city}, {packet.state} {packet.postal}
         </p>
-        {presentation === 'homeowner' ? (
-          <p className="status-line">{homeownerStatus(packet)}</p>
-        ) : (
-          <MilestoneRail current={packet.milestone} />
-        )}
-        {presentation === 'contractor' ? (
-          <div className="share-box">
-            <CopyLine label="Homeowner link" value={packet.share_url} />
-            <CopyLine label="Drop-in address" value={packet.drop_address} />
-            <p className="hint">
-              The drop-in address is this packet’s id for a CRM job. ClaimPacket does not host that mailbox. Point the CRM webhook at the bridge, and keep this address on the job record.
-            </p>
-          </div>
-        ) : null}
-        {presentation === 'contractor' ? <ProgressTimeline progress={packet.progress} /> : null}
       </header>
 
       {banner ? (
@@ -131,56 +107,40 @@ export function PacketPage({ id, homeownerView }) {
         </p>
       ) : null}
 
-      <div className="tabs" role="tablist" aria-label="Packet sections">
-        {tabs.map(([key, label]) => (
-          <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? 'on' : ''} onClick={() => setTab(key)}>
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {active === 'overview' ? (
-        <ContractorOverview
-          detail={detail}
-          session={session}
-          meta={meta}
-          onSaved={reloadFrom}
-          onOpenCompare={() => setTab('compare')}
-          onOpenChecklist={() => setTab('checklist')}
-          onOpenFiles={() => setTab('files')}
-          onOpenInsurance={() => setTab('insurance')}
-          onOpenLetters={() => setTab('letters')}
-        />
-      ) : null}
-      {active === 'checklist' ? <ChecklistEditor detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-      {active === 'files' && presentation === 'contractor' ? (
-        <FileDesk detail={detail} session={session} meta={meta} role="contractor" onSaved={reloadFrom} />
-      ) : null}
-      {active === 'compare' && presentation === 'contractor' ? (
+      {presentation === 'homeowner' ? (
         <div className="stack">
-          <ComparisonCard detail={detail} meta={meta} />
-          <ComparisonEditor detail={detail} session={session} meta={meta} onSaved={reloadFrom} />
+          <HomeownerSummary detail={detail} meta={meta} session={homeownerSession} onSaved={reloadFrom} />
+          <HomeownerNext detail={detail} session={homeownerSession} onSaved={reloadFrom} />
         </div>
-      ) : null}
-      {active === 'insurance' ? <InsuranceDesk detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-      {active === 'letters' ? <CorrespondenceDesk detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-      {active === 'summary' ? (
-        presentation === 'homeowner' ? (
-          <HomeownerSummary detail={detail} meta={meta} />
-        ) : (
-          <Summary detail={detail} />
-        )
-      ) : null}
-      {active === 'upload' ? <HomeownerUpload detail={detail} session={homeownerSession} meta={meta} onSaved={reloadFrom} /> : null}
-      {active === 'next' ? <HomeownerNext detail={detail} session={homeownerSession} onSaved={reloadFrom} /> : null}
-      {active === 'packet' ? <PacketRead detail={detail} meta={meta} /> : null}
-      {active === 'work' ? <ProWork detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-      {active === 'activity' ? <ActivityList detail={detail} meta={meta} /> : null}
+      ) : (
+        <>
+          <div className="tabs" role="tablist" aria-label="Packet sections">
+            {tabs.map(([key, label]) => (
+              <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? 'on' : ''} onClick={() => setTab(key)}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {active === 'overview' ? (
+            <ContractorOverview detail={detail} session={session} meta={meta} onSaved={reloadFrom} />
+          ) : null}
+          {active === 'checklist' ? <ChecklistEditor detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
+          {active === 'files' && presentation === 'contractor' ? (
+            <FileDesk detail={detail} session={session} meta={meta} role="contractor" onSaved={reloadFrom} />
+          ) : null}
+          {active === 'letters' ? <CorrespondenceDesk detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
+          {active === 'packet' ? <PacketRead detail={detail} meta={meta} /> : null}
+          {active === 'work' ? <ProWork detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
+          {active === 'activity' ? <ActivityList detail={detail} meta={meta} /> : null}
+        </>
+      )}
     </article>
   );
 }
 
-function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onOpenChecklist, onOpenFiles, onOpenInsurance, onOpenLetters }) {
+function ContractorOverview({ detail, session, meta, onSaved }) {
+  const { go } = useRoute();
   const { packet } = detail;
   const [form, setForm] = useState(() => ({
     address: packet.address,
@@ -196,6 +156,7 @@ function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onO
   }));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     setForm({
@@ -247,117 +208,119 @@ function ContractorOverview({ detail, session, meta, onSaved, onOpenCompare, onO
     }
   }
 
-  const reviewed = detail.checklist.filter((item) => item.status !== 'open').length;
-  const insuranceCount = detail.documents.filter((doc) => (meta.insurance_doc_kinds || []).includes(doc.kind)).length;
+  const [exportError, setExportError] = useState('');
+
+  async function downloadManifest() {
+    setExportError('');
+    try {
+      const manifest = await api(`/api/packets/${packet.id}/manifest.json?download=1`, { session });
+      const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `claimpacket-${packet.short_id}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(err.message);
+    }
+  }
 
   return (
     <div className="stack">
+      <ProgressTimeline progress={packet.progress} compact />
+      {packet.milestone === 'inspection' ? (
+        <button className="btn btn-primary" type="button" disabled={busy} onClick={() => move('packet_ready')}>
+          Mark homeowner packet ready
+        </button>
+      ) : null}
+      {packet.milestone === 'packet_ready' ? (
+        <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => move('inspection')}>
+          Return to inspection
+        </button>
+      ) : null}
       <ComparisonCard detail={detail} meta={meta} />
       <div className="actions">
-        <button className="btn btn-ghost" type="button" onClick={onOpenCompare}>
-          Review or edit figures
+        <button className="btn btn-ghost" type="button" onClick={() => setEditing((open) => !open)}>
+          {editing ? 'Close figure editor' : 'Correct a figure'}
         </button>
       </div>
-      <section className="section">
-        <h2>Packet contents</h2>
-        <ul className="quick-links">
-          <li>
-            <button className="text-btn" type="button" onClick={onOpenChecklist}>
-              Inspection · {reviewed} of {detail.checklist.length} reviewed
-            </button>
-          </li>
-          <li>
-            <button className="text-btn" type="button" onClick={onOpenFiles}>
-              Files · {detail.photos.length} photos, {detail.documents.length} documents
-            </button>
-          </li>
-          <li>
-            <button className="text-btn" type="button" onClick={onOpenInsurance}>
-              Insurance documents · {insuranceCount}
-            </button>
-          </li>
-          <li>
-            <button className="text-btn" type="button" onClick={onOpenLetters}>
-              Carrier correspondence · {detail.correspondence.length}
-            </button>
-          </li>
-        </ul>
-      </section>
-      <section className="section">
-        <h2>Contractor facts</h2>
-        <p className="hint">
-          Property and claim status. Inspection notes, the ITEL report, and shingle size are on the Inspection tab. State stays {packet.state_name} so the homeowner guide does not change.
-        </p>
+      {editing ? <ComparisonEditor detail={detail} session={session} meta={meta} onSaved={onSaved} /> : null}
+      <details className="share-box">
+        <summary>Share & CRM link</summary>
+        <CopyLine label="Homeowner link" value={packet.share_url} />
+        <CopyLine label="Drop-in address" value={packet.drop_address} />
+        <p className="hint">Drop-in address is this packet’s CRM id. ClaimPacket does not host that mailbox.</p>
         <div className="actions">
-          {packet.milestone === 'inspection' ? (
-            <button className="btn btn-primary" type="button" disabled={busy} onClick={() => move('packet_ready')}>
-              Mark homeowner packet ready
-            </button>
-          ) : null}
-          {packet.milestone === 'packet_ready' ? (
-            <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => move('inspection')}>
-              Return to inspection
-            </button>
-          ) : null}
+          <button className="btn btn-ghost" type="button" onClick={() => go(packet.print_path)}>
+            Print summary
+          </button>
+          <button className="btn btn-ghost" type="button" onClick={downloadManifest}>
+            Download JSON
+          </button>
         </div>
-        {packet.milestone === 'sent_to_insurer' ? (
-          <p className="hint">The homeowner marked this packet as sent to the insurer. Fact edits still save.</p>
-        ) : null}
-        {['pro_authorized', 'in_review', 'resolved'].includes(packet.milestone) ? (
-          <p className="hint">The homeowner has moved this file past the contractor milestones. Fact edits still save. The milestone is updated by the homeowner’s grant and by the professional they authorized.</p>
-        ) : null}
-      </section>
-      <form className="stack" onSubmit={save}>
-        <div className="form-grid">
-          <label className="field">
-            <span>Street address</span>
-            <input value={form.address} onChange={(event) => set('address', event.target.value)} required />
-          </label>
-          <label className="field">
-            <span>City</span>
-            <input value={form.city} onChange={(event) => set('city', event.target.value)} required />
-          </label>
-          <label className="field">
-            <span>Postal code</span>
-            <input value={form.postal} onChange={(event) => set('postal', event.target.value)} />
-          </label>
-          <label className="field">
-            <span>Homeowner</span>
-            <input value={form.homeowner_name} onChange={(event) => set('homeowner_name', event.target.value)} required />
-          </label>
-          <label className="field">
-            <span>Email</span>
-            <input type="email" value={form.homeowner_email} onChange={(event) => set('homeowner_email', event.target.value)} />
-          </label>
-          <label className="field">
-            <span>Phone</span>
-            <input value={form.homeowner_phone} onChange={(event) => set('homeowner_phone', event.target.value)} />
-          </label>
-          <label className="field">
-            <span>Date of loss</span>
-            <input type="date" value={form.date_of_loss} onChange={(event) => set('date_of_loss', event.target.value)} required />
-          </label>
-          <label className="field">
-            <span>Carrier</span>
-            <input value={form.carrier_name} onChange={(event) => set('carrier_name', event.target.value)} />
-          </label>
-          <label className="field">
-            <span>Carrier response</span>
-            <select value={form.carrier_response} onChange={(event) => set('carrier_response', event.target.value)}>
-              {meta.carrier_responses.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <ErrorNote>{error}</ErrorNote>
-        <button className="btn btn-primary" type="submit" disabled={busy}>
-          {busy ? 'Saving…' : 'Save facts'}
-        </button>
-      </form>
-      <AccessList detail={detail} />
+        <ErrorNote>{exportError}</ErrorNote>
+      </details>
+      <details className="fold">
+        <summary>Edit packet facts</summary>
+        <form className="stack" onSubmit={save}>
+          <div className="form-grid">
+            <label className="field">
+              <span>Street address</span>
+              <input value={form.address} onChange={(event) => set('address', event.target.value)} required />
+            </label>
+            <label className="field">
+              <span>City</span>
+              <input value={form.city} onChange={(event) => set('city', event.target.value)} required />
+            </label>
+            <label className="field">
+              <span>Postal code</span>
+              <input value={form.postal} onChange={(event) => set('postal', event.target.value)} />
+            </label>
+            <label className="field">
+              <span>Homeowner</span>
+              <input value={form.homeowner_name} onChange={(event) => set('homeowner_name', event.target.value)} required />
+            </label>
+            <label className="field">
+              <span>Email</span>
+              <input type="email" value={form.homeowner_email} onChange={(event) => set('homeowner_email', event.target.value)} />
+            </label>
+            <label className="field">
+              <span>Phone</span>
+              <input value={form.homeowner_phone} onChange={(event) => set('homeowner_phone', event.target.value)} />
+            </label>
+            <label className="field">
+              <span>Date of loss</span>
+              <input type="date" value={form.date_of_loss} onChange={(event) => set('date_of_loss', event.target.value)} required />
+            </label>
+            <label className="field">
+              <span>Carrier</span>
+              <input value={form.carrier_name} onChange={(event) => set('carrier_name', event.target.value)} />
+            </label>
+            <label className="field">
+              <span>Carrier response</span>
+              <select value={form.carrier_response} onChange={(event) => set('carrier_response', event.target.value)}>
+                {meta.carrier_responses.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <ErrorNote>{error}</ErrorNote>
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {busy ? 'Saving…' : 'Save facts'}
+          </button>
+        </form>
+      </details>
+      <details className="fold">
+        <summary>Activity</summary>
+        <ActivityList detail={detail} meta={meta} plain />
+        <AccessList detail={detail} />
+      </details>
     </div>
   );
 }
@@ -367,7 +330,7 @@ function ChecklistEditor({ detail, session, meta, onSaved }) {
     <div className="stack">
       <MaterialsCard detail={detail} session={session} meta={meta} editing onSaved={onSaved} />
       <MeasurementNotes detail={detail} session={session} onSaved={onSaved} />
-      <p className="hint">Walk the roof in this order. Save each section when the note is ready. Photos can be tagged to a section from Files.</p>
+      <p className="hint">Save each section when the note is ready.</p>
       {detail.checklist.map((item) => (
         <ChecklistCard key={item.key} item={item} packetId={detail.packet.id} session={session} meta={meta} photos={detail.photos.filter((photo) => photo.tag === item.key)} onSaved={onSaved} />
       ))}
@@ -417,14 +380,14 @@ function MeasurementNotes({ detail, session, onSaved }) {
   return (
     <form className="section" onSubmit={save}>
       <h2>Measurement notes</h2>
-      <p className="hint">Notes transcribed from the measurement report. These stay with the inspection.</p>
+      <p className="hint">Transcribed from the measurement report.</p>
       <label className="field">
         <span>Additional measurement notes</span>
         <textarea
           rows={4}
           value={notes}
           onChange={(event) => setNotes(event.target.value)}
-          placeholder="Optional notes beside the comparison. This field still goes out on webhooks."
+          placeholder="Optional notes from the report"
         />
       </label>
       <ErrorNote>{error}</ErrorNote>
@@ -494,7 +457,10 @@ function ChecklistCard({ item, packetId, session, meta, photos, onSaved }) {
 }
 
 function FileDesk({ detail, session, meta, role, onSaved, locked }) {
-  const kinds = meta.field_doc_kinds?.[role] || meta.role_doc_kinds[role] || [];
+  const kinds =
+    role === 'contractor'
+      ? (meta.role_doc_kinds?.contractor || []).filter((kind) => kind !== 'correspondence')
+      : meta.field_doc_kinds?.[role] || meta.role_doc_kinds[role] || [];
   const [kind, setKind] = useState(kinds[0] || 'other');
   useEffect(() => {
     if (!kinds.includes(kind)) setKind(kinds[0] || 'other');
@@ -547,9 +513,10 @@ function FileDesk({ detail, session, meta, role, onSaved, locked }) {
   return (
     <div className="stack">
       {locked ? <p className="callout">{locked}</p> : null}
+      <PhotoFolder photos={detail.photos} />
       {role === 'contractor' ? (
-        <section className="section">
-          <h2>Field photos</h2>
+        <details className="fold">
+          <summary>+ Add photo</summary>
           <div className="form-grid">
             <label className="field">
               <span>Tag</span>
@@ -570,13 +537,14 @@ function FileDesk({ detail, session, meta, role, onSaved, locked }) {
             Upload photo
             <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={busy || !!locked} onChange={onPhoto} />
           </label>
-        </section>
+        </details>
       ) : null}
-      <section className="section">
-        <h2>{role === 'contractor' ? 'Imported reports and letters' : 'Upload to this packet'}</h2>
-        {role === 'contractor' ? (
-          <p className="hint">Attach an EagleView, Hover, or Roofr PDF, a storm report, or a contractor estimate. A PDF with readable figures fills the comparison. Insurance documents and carrier letters have their own sections.</p>
-        ) : null}
+      <DocumentList
+        title={role === 'contractor' ? 'Uploaded reports and insurance docs' : 'Files'}
+        documents={detail.documents.filter((doc) => kinds.includes(doc.kind))}
+      />
+      <details className="fold">
+        <summary>+ Upload file</summary>
         <label className="field">
           <span>File kind</span>
           <select value={kind} onChange={(event) => setKind(event.target.value)}>
@@ -591,53 +559,17 @@ function FileDesk({ detail, session, meta, role, onSaved, locked }) {
           Upload file
           <input type="file" accept=".pdf,.esx,.txt,.csv,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.zip" disabled={busy || !!locked} onChange={onDoc} />
         </label>
-      </section>
+      </details>
       <ErrorNote>{error}</ErrorNote>
-      <PhotoGrid photos={detail.photos} />
-      <DocumentList documents={detail.documents.filter((doc) => kinds.includes(doc.kind))} />
     </div>
   );
 }
 
-function PhotoGrid({ photos }) {
-  const [open, setOpen] = useState(null);
-  if (!photos.length) return <p className="muted">No photos on this packet yet.</p>;
+function DocumentList({ documents, title = 'Files' }) {
+  if (!documents.length) return <p className="muted">No files yet.</p>;
   return (
     <section className="section">
-      <h2>Photos</h2>
-      <div className="photo-grid">
-        {photos.map((photo) => (
-          <figure key={photo.id}>
-            <button type="button" onClick={() => setOpen(photo)}>
-              <img src={photo.url} alt={photo.caption || photo.original_name} />
-            </button>
-            <figcaption>
-              <strong>{photo.tag}</strong>
-              {photo.caption ? ` · ${photo.caption}` : ''}
-              <br />
-              <span className="muted">{photo.original_name}</span>
-            </figcaption>
-          </figure>
-        ))}
-      </div>
-      {open ? (
-        <div className="lightbox" role="dialog" aria-modal="true" aria-label={open.caption || open.original_name}>
-          <button type="button" className="btn btn-ghost" onClick={() => setOpen(null)}>
-            Close
-          </button>
-          <img src={open.url} alt={open.caption || open.original_name} />
-          <p>{open.caption || open.original_name}</p>
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function DocumentList({ documents }) {
-  if (!documents.length) return <p className="muted">No imported files yet.</p>;
-  return (
-    <section className="section">
-      <h2>Files</h2>
+      <h2>{title}</h2>
       <ul className="file-list">
         {documents.map((doc) => (
           <li key={doc.id}>
@@ -660,7 +592,7 @@ function PacketRead({ detail, meta }) {
       <MaterialsCard detail={detail} meta={meta} />
       <section className="section">
         <h2>Inspection findings</h2>
-        <p className="hint">{detail.disclaimer}</p>
+        <p className="disclaimer micro">{detail.disclaimer}</p>
         {detail.packet.measurement_notes ? (
           <>
             <h3>Measurement notes</h3>
@@ -677,7 +609,7 @@ function PacketRead({ detail, meta }) {
           {item.notes ? <p className="preserve">{item.notes}</p> : <p className="muted">No note.</p>}
         </section>
       ))}
-      <PhotoGrid photos={detail.photos} />
+      <PhotoFolder photos={detail.photos} />
       <DocumentList documents={detail.documents} />
       <AccessList detail={detail} />
     </div>
@@ -884,10 +816,9 @@ function AccessList({ detail }) {
   );
 }
 
-function ActivityList({ detail, meta }) {
-  return (
-    <section className="section">
-      <h2>Activity</h2>
+function ActivityList({ detail, meta, plain = false }) {
+  const body = (
+    <>
       <ol className="log">
         {detail.activity.map((item) => (
           <li key={item.id}>
@@ -899,39 +830,25 @@ function ActivityList({ detail, meta }) {
           </li>
         ))}
       </ol>
+    </>
+  );
+  if (plain) return body;
+  return (
+    <section className="section">
+      <h2>Activity</h2>
+      {body}
     </section>
   );
 }
 
-function HomeownerSummary({ detail, meta }) {
+function HomeownerSummary({ detail, meta, session, onSaved }) {
+  const kinds = meta.homeowner_upload_kinds || [];
   return (
     <div className="stack">
-      <section className="section">
-        <h2>Your claim packet summary</h2>
-        <p className="hint">
-          {detail.packet.carrier_name || 'Carrier not named'} · {detail.packet.carrier_response_label} · Loss {formatDay(detail.packet.date_of_loss)}
-        </p>
-      </section>
       <ComparisonCard detail={detail} meta={meta} />
+      {detail.photos.length ? <PhotoFolder photos={detail.photos} /> : null}
       <UploadDigest detail={detail} meta={meta} />
-    </div>
-  );
-}
-
-function HomeownerUpload({ detail, session, meta, onSaved }) {
-  const kinds = (meta.homeowner_upload_kinds || []).filter((kind) => kind !== 'correspondence');
-  return (
-    <div className="stack">
-      <InsuranceDesk
-        detail={detail}
-        session={session}
-        meta={meta}
-        onSaved={onSaved}
-        kinds={kinds}
-        title="Upload insurance docs or emails"
-        hint="Add a policy declarations page, a carrier estimate, or a denial or partial approval letter. Paste a carrier email below, or upload the message as a file."
-      />
-      <CorrespondenceDesk detail={detail} session={session} meta={meta} onSaved={onSaved} />
+      <InsuranceDesk detail={detail} session={session} meta={meta} onSaved={onSaved} kinds={kinds} collapsed title="+ Upload insurance doc" />
     </div>
   );
 }
@@ -940,9 +857,9 @@ function homeownerStatus(packet) {
   const steps = packet.progress?.steps || [];
   const escalated = steps.find((step) => step.key === 'escalated');
   const sent = steps.find((step) => step.key === 'sent_to_insurer');
-  if (escalated?.done) return `Shared with ${escalated.detail}`;
-  if (sent?.done) return `Sent to your insurer · ${formatWhen(sent.at)}`;
-  return 'Your packet is ready to send';
+  if (escalated?.done) return 'Shared with a professional';
+  if (sent?.done) return 'Sent to insurer';
+  return 'Ready to send';
 }
 
 function applyClaimLine(body, claim) {
@@ -1004,22 +921,20 @@ function HomeownerNext({ detail, session, onSaved }) {
     <div className="stack">
       <section className="section">
         <h2>Your next step</h2>
-        <p className="hint">You send the packet. You choose whether to share it.</p>
-      </section>
-      <section className="section">
         <p className="kicker">Step 1</p>
-        <h2>Send your packet to your insurance company</h2>
-        <p>
-          This is your documentation. You send it to the insurance company. Download or print the summary, or copy an email you can paste into your own message.
-        </p>
+        <h3>Send your packet to your insurance company</h3>
+        <p className="hint">You send this packet. Copy the email or print the summary.</p>
         <label className="field">
           <span>Claim number</span>
           <input value={claim} maxLength={80} onChange={(event) => onClaim(event.target.value)} />
         </label>
-        <label className="field">
-          <span>Email you can send</span>
-          <textarea className="email-draft" value={draft} onChange={(event) => setDraft(event.target.value)} />
-        </label>
+        <details className="fold">
+          <summary>Email you can send</summary>
+          <label className="field">
+            <span>Email you can send</span>
+            <textarea className="email-draft" rows={6} value={draft} onChange={(event) => setDraft(event.target.value)} />
+          </label>
+        </details>
         <div className="actions">
           <button className="btn btn-ghost" type="button" onClick={copyEmail}>
             {copied ? 'Email copied' : 'Copy carrier email'}
@@ -1039,10 +954,8 @@ function HomeownerNext({ detail, session, onSaved }) {
       </section>
       <section className="section">
         <p className="kicker">Step 2</p>
-        <h2>Denied or unresolved again? Choose a licensed pro</h2>
-        <p>
-          If the insurance company denied the claim or left it unresolved, you can choose whether to share this packet. The choice is yours.
-        </p>
+        <h3>Still denied or unresolved?</h3>
+        <p className="hint">You decide whether to share this packet.</p>
         {showOptions ? null : (
           <button className="btn btn-ghost btn-block" type="button" onClick={() => setShowOptions(true)}>
             Still denied / unresolved — show my options
@@ -1147,9 +1060,7 @@ function OptionsGuide({ detail, session, onSaved }) {
 
       <section className="section">
         <h2>Invite someone you already know</h2>
-        <p className="hint">
-          If you already have a professional, grant that person read-only access. ClaimPacket does not suggest whom to invite. This demo records the grant. It does not send mail from the server. You can open an email draft afterward.
-        </p>
+        <p className="hint">Grant read-only access to someone you already know. ClaimPacket does not suggest whom to invite.</p>
         <div className="form-grid">
           <label className="field">
             <span>Role</span>
@@ -1188,7 +1099,7 @@ function OptionsGuide({ detail, session, onSaved }) {
 
       <section className="section">
         <h2>Sample directory · {guide.state_name}</h2>
-        <p className="hint">{guide.sort_note} Every card below is fictional demo data.</p>
+        <p className="hint">{guide.sort_note} Sample listings only.</p>
         {directory?.florida_disclosure ? <p className="statute">{directory.florida_disclosure}</p> : null}
         {directory?.alabama_note ? <p className="statute">{directory.alabama_note}</p> : null}
         <ErrorNote>{dirError}</ErrorNote>
@@ -1343,7 +1254,7 @@ function ProWork({ detail, session, meta, onSaved }) {
 
       <section className="section">
         <h2>Milestone</h2>
-        <p className="hint">Current: {detail.packet.milestone_label}. A professional can mark In Review or Resolved.</p>
+        <p className="hint">Current: {detail.packet.milestone_label}.</p>
         <label className="field">
           <span>Note with the milestone</span>
           <textarea rows={3} value={mileNote} onChange={(event) => setMileNote(event.target.value)} disabled={!!locked} />

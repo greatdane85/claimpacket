@@ -90,27 +90,36 @@ check(copy.includes('ITEL Report'), 'ITEL document kind');
 check(copy.includes('5 5/8"'), 'shingle exposure presets');
 
 const packetUi = fs.readFileSync(path.join(root, 'client/src/pages/Packet.jsx'), 'utf8');
-check(packetUi.includes('Your claim packet summary'), 'homeowner summary heading');
-check(packetUi.includes('Upload insurance docs or emails'), 'homeowner upload heading');
+check(packetUi.includes('+ Upload insurance doc'), 'homeowner upload stays behind a short button');
 check(packetUi.includes('Your next step'), 'homeowner next heading');
-check(!packetUi.includes('Correct a figure') && !packetUi.includes('Close figure editor'), 'homeowner view has no figure editor');
-check(packetUi.includes("active === 'compare' && presentation === 'contractor'"), 'figure editor stays on the contractor compare tab');
-check(packetUi.includes('Review or edit figures'), 'contractor can still open the figure editor');
+const homeownerSummaryFn = packetUi.slice(packetUi.indexOf('function HomeownerSummary'), packetUi.indexOf('function homeownerStatus'));
+check(!homeownerSummaryFn.includes('Correct a figure') && !homeownerSummaryFn.includes('ComparisonEditor'), 'homeowner view has no figure editor');
+check(!packetUi.includes("['compare', 'Compare']") && !packetUi.includes("['insurance', 'Insurance']") && !packetUi.includes("['summary', 'Summary']"), 'contractor tab bar stays at four sections');
+check(packetUi.includes("['overview', 'Overview']") && packetUi.includes("['checklist', 'Inspection']") && packetUi.includes("['files', 'Files']") && packetUi.includes("['letters', 'Letters']"), 'contractor tabs are overview, inspection, files, and letters');
 const overviewFn = packetUi.slice(packetUi.indexOf('function ContractorOverview'), packetUi.indexOf('function ChecklistEditor'));
+check(overviewFn.includes('Correct a figure') && overviewFn.includes('ComparisonEditor'), 'contractor edits figures on the overview tab');
+check(overviewFn.includes('Share & CRM link') && overviewFn.includes('ProgressTimeline'), 'overview keeps progress and the share disclosure');
 const inspectionFn = packetUi.slice(packetUi.indexOf('function ChecklistEditor'), packetUi.indexOf('function MeasurementNotes'));
 const proFn = packetUi.slice(packetUi.indexOf('function PacketRead'), packetUi.indexOf('function Summary'));
 check(!overviewFn.includes('MaterialsCard') && !overviewFn.includes('Additional measurement notes'), 'overview does not repeat inspection details');
-check(overviewFn.includes('Packet contents') && overviewFn.includes('Inspection ·'), 'overview keeps inspection as a quick link');
 check(inspectionFn.includes('MaterialsCard') && packetUi.includes('function MeasurementNotes'), 'inspection keeps ITEL, shingle size, and measurement notes');
 check(proFn.includes('MaterialsCard'), 'public adjuster and appraiser packet still shows shingle size');
+check(packetUi.includes('+ Add photo') && packetUi.includes('+ Upload file'), 'upload forms stay collapsed behind add buttons');
 check(packetUi.includes('Send your packet to your insurance company'), 'step 1 heading');
 check(packetUi.includes('Mark as Sent to My Insurer'), 'mark sent button');
 check(packetUi.includes('Still denied / unresolved — show my options'), 'step 2 reveal');
 check(packetUi.includes('ProgressTimeline'), 'contractor timeline is on the packet');
 check(fs.readFileSync(path.join(root, 'client/src/pages/Dashboard.jsx'), 'utf8').includes('ProgressTimeline'), 'contractor list shows progress');
-const shareAt = packetUi.indexOf('className="share-box"');
-const guardAt = packetUi.lastIndexOf("presentation === 'contractor'", shareAt);
-check(shareAt > 0 && guardAt !== -1 && shareAt - guardAt < 500, 'homeowner link stays on the contractor view');
+const recordsUi = fs.readFileSync(path.join(root, 'client/src/pages/Records.jsx'), 'utf8');
+const styles = fs.readFileSync(path.join(root, 'client/src/styles.css'), 'utf8');
+check(recordsUi.includes('Photos ({photos.length})') && recordsUi.includes('photo-folder-box'), 'photo folder box');
+check(recordsUi.includes('+ Log email or letter') && recordsUi.includes('+ Upload insurance doc'), 'letter and insurance forms stay collapsed');
+check(packetUi.includes('PhotoFolder'), 'photo folder is on the packet views');
+check(styles.includes('overflow-x: hidden') && styles.includes('min-width: 0') && styles.includes('text-overflow: ellipsis'), 'mobile containment rules');
+check(styles.includes('flex-wrap: nowrap') && styles.includes('.tabs'), 'contractor tabs stay on one row');
+const shareAt = packetUi.indexOf('Share & CRM link');
+const overviewAt = packetUi.indexOf('function ContractorOverview');
+check(shareAt > overviewAt && overviewAt > 0, 'homeowner link stays on the contractor overview');
 const shell = fs.readFileSync(path.join(root, 'client/src/ui.jsx'), 'utf8');
 check(
   shell.includes('homeownerScreen') && shell.includes("session.role === 'homeowner'") && shell.includes("path.startsWith('/h/')"),
@@ -281,6 +290,13 @@ photoForm.append('caption', 'North pipe jack');
 photoForm.append('file', new Blob([png], { type: 'image/png' }), 'jack.png');
 const photo = await call(`/api/packets/${packetId}/photos`, { method: 'POST', form: photoForm });
 check(photo.status === 201, `photo upload ${photo.status}`);
+const longName = 'dji_fly_20261217_112022_748_1797528216536_photo_optimized.jpeg';
+const longForm = new FormData();
+longForm.append('tag', 'overview');
+longForm.append('caption', 'Drone overview');
+longForm.append('file', new Blob([png], { type: 'image/jpeg' }), longName);
+const longPhoto = await call(`/api/packets/${packetId}/photos`, { method: 'POST', form: longForm });
+check(longPhoto.status === 201 && longPhoto.data.photos.some((item) => item.original_name === longName), 'long drone filename is stored');
 
 const docForm = new FormData();
 docForm.append('kind', 'eagleview');
@@ -290,7 +306,7 @@ check(doc.status === 201, `document upload ${doc.status}`);
 
 const manifest = await call(`/api/packets/${packetId}/manifest.json`);
 check(manifest.data.format === 'claimpacket.manifest.v1', 'manifest format');
-check(manifest.data.photos.length === 1 && manifest.data.documents.length === 1, 'manifest includes uploads');
+check(manifest.data.photos.length === 2 && manifest.data.documents.length === 1, 'manifest includes uploads');
 check(String(manifest.data.disclaimer).includes('not legal advice'), 'manifest disclaimer');
 
 const ready = await call(`/api/packets/${packetId}/milestone`, { method: 'POST', body: { milestone: 'packet_ready' } });

@@ -78,7 +78,7 @@ export function ComparisonCard({ detail, meta }) {
   return (
     <section className="section comparison-card">
       <h2>Estimate & measurement comparison</h2>
-      <p className="hint">Measurement report, contractor estimate, and carrier estimate. A gap is the arithmetic difference between the figures on the packet.</p>
+      <p className="hint">A gap is the difference between the figures on this packet.</p>
       <div className="badge-row">
         <AutoBadge block={measurement} />
         <AutoBadge block={contractor} />
@@ -202,7 +202,7 @@ export function ComparisonCard({ detail, meta }) {
           </div>
         </dl>
       </details>
-      <p className="disclaimer comparison-disclaimer">{detail.comparison_disclaimer}</p>
+      <p className="disclaimer micro">{detail.comparison_disclaimer}</p>
     </section>
   );
 }
@@ -351,7 +351,7 @@ function FlagFields({ flags, values, onChange }) {
   );
 }
 
-export function InsuranceDesk({ detail, session, meta, onSaved, kinds, title, hint }) {
+export function InsuranceDesk({ detail, session, meta, onSaved, kinds, title, hint, collapsed = false }) {
   const options = kinds || meta.insurance_doc_kinds || [];
   const optionKey = options.join('|');
   const [kind, setKind] = useState(options[0] || 'policy_dec');
@@ -382,10 +382,9 @@ export function InsuranceDesk({ detail, session, meta, onSaved, kinds, title, hi
     }
   }
 
-  return (
-    <section className="section">
-      <h2>{title || 'Insurance documents'}</h2>
-      <p className="hint">{hint || 'Tag each carrier file. ClaimPacket stores the document and does not decide what a policy covers.'}</p>
+  const form = (
+    <>
+      {hint ? <p className="hint">{hint}</p> : null}
       <label className="field">
         <span>Document type</span>
         <select value={kind} onChange={(event) => setKind(event.target.value)}>
@@ -401,6 +400,21 @@ export function InsuranceDesk({ detail, session, meta, onSaved, kinds, title, hi
         <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.doc,.docx" disabled={busy} onChange={onDoc} />
       </label>
       <ErrorNote>{error}</ErrorNote>
+    </>
+  );
+
+  if (collapsed) {
+    return (
+      <details className="fold">
+        <summary>{title || '+ Upload insurance doc'}</summary>
+        {form}
+      </details>
+    );
+  }
+
+  return (
+    <section className="section">
+      <h2>{title || 'Insurance documents'}</h2>
       {documents.length ? (
         <ul className="file-list">
           {documents.map((doc) => (
@@ -412,8 +426,12 @@ export function InsuranceDesk({ detail, session, meta, onSaved, kinds, title, hi
           ))}
         </ul>
       ) : (
-        <p className="muted">No insurance documents on this packet yet.</p>
+        <p className="muted">No insurance documents yet.</p>
       )}
+      <details className="fold">
+        <summary>+ Upload insurance doc</summary>
+        {form}
+      </details>
     </section>
   );
 }
@@ -471,9 +489,26 @@ export function CorrespondenceDesk({ detail, session, meta, onSaved, allowFiles 
 
   return (
     <div className="stack">
-      <form className="section" onSubmit={save}>
+      <section className="section">
         <h2>Carrier correspondence</h2>
-        <p className="hint">Log the date, channel, who sent it, and the message as written. This is a record of what was exchanged.</p>
+        <CorrespondenceList entries={detail.correspondence} />
+      </section>
+      {allowFiles && files.length ? (
+        <section className="section">
+          <h2>Letters and emails on file</h2>
+          <ul className="file-list">
+            {files.map((doc) => (
+              <li key={doc.id}>
+                <a href={doc.url}>{doc.original_name}</a>
+                <span className="muted">{formatWhen(doc.created_at)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      <details className="fold">
+        <summary>+ Log email or letter</summary>
+        <form className="stack" onSubmit={save}>
         <div className="form-grid">
           <label className="field">
             <span>Date</span>
@@ -516,29 +551,14 @@ export function CorrespondenceDesk({ detail, session, meta, onSaved, allowFiles 
         <button className="btn btn-primary" type="submit" disabled={busy}>
           {busy ? 'Saving…' : 'Add entry'}
         </button>
-      </form>
-      {allowFiles ? (
-        <section className="section">
-          <h2>Upload the email, letter, or screenshot</h2>
+        </form>
+        {allowFiles ? (
           <label className="file-btn">
             Upload file
             <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.doc,.docx" disabled={busy} onChange={onFile} />
           </label>
-          {files.length ? (
-            <ul className="file-list">
-              {files.map((doc) => (
-                <li key={doc.id}>
-                  <a href={doc.url}>{doc.original_name}</a>
-                  <span className="muted">{formatWhen(doc.created_at)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">No correspondence files yet.</p>
-          )}
-        </section>
-      ) : null}
-      <CorrespondenceList entries={detail.correspondence} />
+        ) : null}
+      </details>
     </div>
   );
 }
@@ -571,7 +591,7 @@ export function MaterialsCard({ detail, session, meta, onSaved, editing = false,
   return (
     <section className="section materials-card">
       <h2>ITEL report and shingle size</h2>
-      <p className="hint">{meta.materials_note}</p>
+      <p className="hint micro">{meta.materials_note}</p>
       {filled ? (
         <>
           <div className="shingle-hero">
@@ -609,7 +629,12 @@ export function MaterialsCard({ detail, session, meta, onSaved, editing = false,
           Edit on the inspection
         </button>
       ) : null}
-      {editing ? <MaterialsEditor detail={detail} session={session} meta={meta} onSaved={onSaved} /> : null}
+      {editing ? (
+        <details className="fold">
+          <summary>Edit shingle size</summary>
+          <MaterialsEditor detail={detail} session={session} meta={meta} onSaved={onSaved} />
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -712,14 +737,54 @@ function SuggestField({ label, value, options, listId, onChange }) {
   );
 }
 
+export function PhotoFolder({ photos }) {
+  const [open, setOpen] = useState(null);
+  const [expanded, setExpanded] = useState(false);
+  if (!photos.length) return <p className="muted">No photos on this packet yet.</p>;
+  return (
+    <section className="section photo-folder">
+      <div className="photo-folder-head">
+        <h2>Photos ({photos.length})</h2>
+        <button className="text-btn" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+          {expanded ? 'Collapse' : 'Expand'}
+        </button>
+      </div>
+      <div className={expanded ? 'photo-folder-box open' : 'photo-folder-box'}>
+        <div className="photo-grid">
+          {photos.map((photo) => (
+            <figure key={photo.id}>
+              <button type="button" onClick={() => setOpen(photo)}>
+                <img src={photo.url} alt={photo.caption || photo.original_name} />
+                <span className="photo-tag">{photo.tag}</span>
+                <span className="photo-name">{photo.caption || photo.original_name}</span>
+              </button>
+            </figure>
+          ))}
+        </div>
+      </div>
+      {open ? (
+        <div className="lightbox" role="dialog" aria-modal="true" aria-label={open.original_name}>
+          <button type="button" className="btn btn-ghost" onClick={() => setOpen(null)}>
+            Close
+          </button>
+          <img src={open.url} alt={open.caption || open.original_name} />
+          <p className="lightbox-tag">{open.tag}</p>
+          {open.caption ? <p>{open.caption}</p> : null}
+          <p className="lightbox-name">{open.original_name}</p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function UploadDigest({ detail, meta }) {
   const insurance = new Set(meta.insurance_doc_kinds || []);
   const carrierDocs = detail.documents.filter((doc) => insurance.has(doc.kind) || doc.kind === 'correspondence');
   const otherDocs = detail.documents.filter((doc) => !insurance.has(doc.kind) && doc.kind !== 'correspondence');
   return (
     <section className="section">
-      <h2>What’s uploaded</h2>
-      <h3>Insurance documents and carrier emails</h3>
+      <h2>Documents</h2>
+      <h3>Insurance and carrier files</h3>
       {carrierDocs.length ? (
         <ul className="file-list">
           {carrierDocs.map((doc) => (
@@ -732,15 +797,9 @@ export function UploadDigest({ detail, meta }) {
       ) : (
         <p className="muted">No insurance documents yet.</p>
       )}
-      <h3>Other files on the packet</h3>
-      {otherDocs.length || detail.photos.length ? (
+      <h3>Reports</h3>
+      {otherDocs.length ? (
         <ul className="file-list">
-          {detail.photos.map((photo) => (
-            <li key={photo.id}>
-              <a href={photo.url}>{photo.original_name}</a>
-              <span>Photo · {photo.tag}</span>
-            </li>
-          ))}
           {otherDocs.map((doc) => (
             <li key={doc.id}>
               <a href={doc.url}>{doc.original_name}</a>
@@ -751,8 +810,12 @@ export function UploadDigest({ detail, meta }) {
       ) : (
         <p className="muted">No other files yet.</p>
       )}
-      <h3>Recent correspondence</h3>
-      <CorrespondenceList entries={(detail.correspondence || []).slice(0, 3)} />
+      {(detail.correspondence || []).length ? (
+        <>
+          <h3>Recent letters</h3>
+          <CorrespondenceList entries={(detail.correspondence || []).slice(0, 3)} />
+        </>
+      ) : null}
     </section>
   );
 }
