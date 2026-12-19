@@ -682,6 +682,34 @@ th, td { border-bottom: 1px solid var(--line); text-align: left; vertical-align:
   text-decoration: underline;
   min-height: 36px;
 }
+.ho-hero.preparing, .ho-hero.pro { background: #143246; }
+.ho-hero.preparing .ho-hero-icon, .ho-hero.pro .ho-hero-icon { color: #143246; }
+.ho-hero.preparing .ho-hero-btn, .ho-hero.pro .ho-hero-btn { color: #143246; }
+.ho-hero-btn:disabled { opacity: 0.7; }
+.ho-hero-note { font-size: 0.86rem; max-width: 36ch; }
+.checklist-gate { display: inline-flex; width: fit-content; max-width: 100%; white-space: normal; text-align: left; }
+.shingle-compare { display: grid; gap: 10px; margin-top: 8px; }
+.shingle-compare-row { border-top: 1px solid #eee6dc; padding-top: 8px; min-width: 0; }
+.shingle-compare-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.shingle-compare-head > span { font-size: 0.72rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-soft); font-weight: 700; }
+.shingle-compare-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 6px; }
+.shingle-compare-grid div { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 8px 10px; min-width: 0; }
+.shingle-compare-grid span { display: block; font-size: 0.75rem; color: var(--ink-soft); }
+.shingle-compare-grid strong { display: block; font-family: var(--serif); font-size: 1.25rem; overflow-wrap: anywhere; }
+.shingle-callout { margin: 4px 0 0; }
+.ho-page .section, .ho-page .comparison-card, .ho-page .materials-card, .ho-page .photo-folder {
+  background: white;
+  border-radius: 18px;
+  border-color: #e4ddd4;
+}
+.ho-page .progress-card, .ho-page .fold, .ho-page .share-box {
+  background: white;
+  border: 1px solid #e4ddd4;
+  border-radius: 18px;
+  padding: 16px;
+  margin: 0;
+}
+.ho-page .share-box { border-style: solid; }
 .ho-card {
   background: white;
   border: 1px solid #e4ddd4;
@@ -746,7 +774,7 @@ th, td { border-bottom: 1px solid var(--line); text-align: left; vertical-align:
   justify-items: center;
   align-content: center;
   gap: 2px;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 700;
 }
 .ho-bottom button.on { color: #9a4a2e; }

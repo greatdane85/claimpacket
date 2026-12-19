@@ -12,6 +12,7 @@ process.env.CLAIMPACKET_UPLOADS = path.join(tmp, 'uploads');
 const { openDb, buildTextPdf } = await import('../server/db.js');
 const { createApp } = await import('../server/index.js');
 const { parseMeasurementReport, parseContractorEstimate, parseCarrierEstimate, comparisonDeltas, extractPdfText } = await import('../server/extract.js');
+const { parseInches, shingleComparison } = await import('../server/shingle.js');
 
 const failures = [];
 function check(condition, message) {
@@ -101,7 +102,7 @@ const overviewFn = packetUi.slice(packetUi.indexOf('function ContractorOverview'
 check(overviewFn.includes('Correct a figure') && overviewFn.includes('ComparisonEditor'), 'contractor edits figures on the overview tab');
 check(overviewFn.includes('Share & CRM link') && overviewFn.includes('ProgressTimeline'), 'overview keeps progress and the share disclosure');
 const inspectionFn = packetUi.slice(packetUi.indexOf('function ChecklistEditor'), packetUi.indexOf('function MeasurementNotes'));
-const proFn = packetUi.slice(packetUi.indexOf('function PacketRead'), packetUi.indexOf('function Summary'));
+const proFn = packetUi.slice(packetUi.indexOf('function ProInspection'), packetUi.indexOf('function AccessList'));
 check(!overviewFn.includes('MaterialsCard') && !overviewFn.includes('Additional measurement notes'), 'overview does not repeat inspection details');
 check(inspectionFn.includes('MaterialsCard') && packetUi.includes('function MeasurementNotes'), 'inspection keeps ITEL, shingle size, and measurement notes');
 check(proFn.includes('MaterialsCard'), 'public adjuster and appraiser packet still shows shingle size');
@@ -128,7 +129,12 @@ check(packetUi.includes('title="Documents" documents={detail.documents} meta={me
 check(recordsUi.includes('+ Log email or letter') && recordsUi.includes('+ Upload insurance doc'), 'letter and insurance forms stay collapsed');
 check(packetUi.includes('PhotoFolder'), 'photo folder is on the packet views');
 check(styles.includes('overflow-x: hidden') && styles.includes('min-width: 0') && styles.includes('text-overflow: ellipsis'), 'mobile containment rules');
-check(styles.includes('flex-wrap: nowrap') && styles.includes('.tabs'), 'contractor tabs stay on one row');
+check(styles.includes('.ho-bottom') && styles.includes('grid-template-columns: repeat(4'), 'packet tabs stay in a four-column bottom bar');
+check(packetUi.includes('Your Report Is Being Prepared') && packetUi.includes('Unlocks automatically once your contractor finishes the packet'), 'homeowner send stays locked until the checklist is complete');
+check(packetUi.includes('left before homeowner can send report') && packetUi.includes('Checklist complete — Send Report to Adjuster is unlocked for the homeowner'), 'contractor sees the homeowner send gate');
+check(packetUi.includes('Packet Ready for Homeowner') && packetUi.includes('Claim Packet Ready for Review') && packetUi.includes('Appraisal Packet Ready') && packetUi.includes('Dispute Packet Ready'), 'each role has a hero action card');
+check(recordsUi.includes('Suggested repair shingle') && recordsUi.includes('ITEL suggested repair'), 'shingle comparison labels are on the materials card');
+check(fs.readFileSync(path.join(root, 'server/shingle.js'), 'utf8').includes('Dimensional mismatch'), 'shingle mismatch callout is defined');
 const shareAt = packetUi.indexOf('Share & CRM link');
 const overviewAt = packetUi.indexOf('function ContractorOverview');
 check(shareAt > overviewAt && overviewAt > 0, 'homeowner link stays on the contractor overview');
@@ -337,6 +343,24 @@ const contractorSent = await call(`/api/packets/${packetId}/sent-to-insurer`, {
 });
 check(contractorSent.status === 403, 'contractor cannot mark the packet sent to the insurer');
 
+const lockedSend = await call(`/api/packets/${packetId}/sent-to-insurer`, {
+  method: 'POST',
+  role: 'homeowner',
+  actor: 'Ruth Sample',
+  body: { claim_number: 'MS-100' },
+});
+check(lockedSend.status === 409, `incomplete checklist blocks the homeowner send ${lockedSend.status}`);
+
+for (const key of ['slopes', 'elevations', 'ridge_hip', 'flashing', 'interior', 'notes']) {
+  const saved = await call(`/api/packets/${packetId}/checklist/${key}`, {
+    method: 'PUT',
+    body: { status: 'observed', notes: 'Reviewed for the send gate.' },
+  });
+  check(saved.status === 200, `checklist ${key} saved`);
+}
+const unlocked = await call(`/api/packets/${packetId}`);
+check(unlocked.data.packet.checklist_complete === true, 'checklist unlocks after every item is reviewed');
+
 const sent = await call(`/api/packets/${packetId}/sent-to-insurer`, {
   method: 'POST',
   role: 'homeowner',
@@ -540,12 +564,18 @@ check(tx.data.documents.some((doc) => doc.kind === 'itel_report'), 'tx ITEL file
 check(tx.data.correspondence.length >= 2, 'tx correspondence');
 check(tx.data.materials.itel_availability === 'discontinued', 'tx discontinued shingle');
 check(tx.data.materials.shingle_exposure === '5"' && tx.data.materials.shingle_length === '36"', 'tx 5 inch by 36 inch');
+check(tx.data.packet.checklist_complete === true, 'tx checklist is complete so the homeowner can send');
+check(tx.data.materials.suggested_exposure === '5-5/8"' && tx.data.materials.suggested_length === '39-3/8"', 'tx suggested repair shingle size');
+check(tx.data.materials.shingle_comparison.mismatch === true, 'tx existing shingle does not match the ITEL suggestion');
+check(parseInches('5"') === 5 && parseInches('5 5/8"') === 5.625 && parseInches('5-5/8"') === 5.625 && parseInches('39.375"') === 39.375 && parseInches('39 3/8"') === 39.375, 'inch parser reads common shingle sizes');
+check(shingleComparison({ shingle_exposure: '5"', suggested_exposure: '5-5/8"', shingle_length: '36"', suggested_length: '39-3/8"' }).callout.includes('Dimensional mismatch'), 'mismatch callout names the course problem');
 check(tx.data.materials.shingle_type.includes('3-Tab'), 'tx 3-tab type');
 check(tx.data.comparison.measurement.auto === true && tx.data.comparison.measurement.source.includes('EagleView'), 'tx auto badge source');
 
 const la = await call('/api/packets/pkt_la_bordeaux');
 check(la.data.comparison.measurement.squares === 42.6 && la.data.comparison.measurement.ridge_lf === 186, 'la hover figures');
 check(la.data.materials.shingle_exposure === '5 5/8"' && la.data.materials.shingle_length === '39 3/8"', 'la metric shingle');
+check(la.data.materials.shingle_comparison.mismatch === false && la.data.materials.shingle_comparison.exposure.match === true, 'la suggested shingle matches the existing size');
 check(la.data.materials.shingle_type.includes('Metric 39 3/8'), 'la architectural type');
 check(la.data.documents.some((doc) => doc.kind === 'denial_letter'), 'la denial letter');
 check(la.data.correspondence.some((entry) => entry.channel === 'letter'), 'la letter log');
@@ -558,6 +588,7 @@ check(fl.data.correspondence.length >= 2, 'fl correspondence');
 const al = await call('/api/packets/pkt_al_dauphin');
 check(al.data.documents.some((doc) => doc.kind === 'payment_summary'), 'al payment summary');
 check(al.data.materials.itel_availability === 'similar_match', 'al similar match');
+check(al.data.packet.checklist_complete === false && al.data.packet.checklist_left === 2, 'al checklist stays incomplete');
 check(al.data.comparison.carrier.squares === 18.5, 'al carrier squares');
 
 const policyForm = new FormData();
@@ -590,9 +621,13 @@ const materialsSaved = await call(`/api/packets/${packetId}/materials`, {
     shingle_exposure: '5 5/8"',
     shingle_length: '39 3/8"',
     shingle_type: 'Architectural / Laminate (Metric 39 3/8")',
+    suggested_product: 'GAF Timberline HDZ',
+    suggested_exposure: '5-5/8"',
+    suggested_length: '39-3/8"',
   },
 });
 check(materialsSaved.status === 200 && materialsSaved.data.materials.shingle_exposure === '5 5/8"', `materials save ${materialsSaved.status}`);
+check(materialsSaved.data.materials.suggested_product === 'GAF Timberline HDZ' && materialsSaved.data.materials.shingle_comparison.exposure.match === true, 'suggested shingle fields save and compare');
 const materialsBlocked = await call(`/api/packets/${packetId}/materials`, {
   method: 'PUT',
   role: 'homeowner',

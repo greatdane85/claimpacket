@@ -420,6 +420,10 @@ export function createApp(db) {
     if (actor.role !== 'homeowner') {
       throw new HttpError(403, 'Only the homeowner marks a packet as sent to the insurer.');
     }
+    const readiness = packetDetail(db, row.id)?.packet;
+    if (!row.sent_to_insurer_at && !readiness?.checklist_complete) {
+      throw new HttpError(409, 'The contractor checklist is not complete yet.');
+    }
     const claim = clean(req.body?.claim_number, 80);
     const result = markSentToInsurer(db, row.id, { role: 'homeowner', name: actor.name || row.homeowner_name }, claim);
     let outbound = { skipped: true };
@@ -567,6 +571,9 @@ export function createApp(db) {
         shingle_exposure: clean(body.shingle_exposure, 40),
         shingle_length: clean(body.shingle_length, 40),
         shingle_type: clean(body.shingle_type, 120),
+        suggested_product: clean(body.suggested_product, 180),
+        suggested_exposure: clean(body.suggested_exposure, 40),
+        suggested_length: clean(body.suggested_length, 40),
       },
       actor
     );

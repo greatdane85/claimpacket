@@ -24,6 +24,7 @@ import {
 } from './copy.js';
 import { comparisonDeltas, emptyComparison, normalizeComparison } from './extract.js';
 import { buildProgress, carrierEmail } from './progress.js';
+import { checklistReadiness, shingleComparison } from './shingle.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -186,6 +187,9 @@ function migrate(db) {
       shingle_exposure TEXT,
       shingle_length TEXT,
       shingle_type TEXT,
+      suggested_product TEXT,
+      suggested_exposure TEXT,
+      suggested_length TEXT,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (packet_id) REFERENCES packets(id)
     );
@@ -194,6 +198,11 @@ function migrate(db) {
     claim_number: 'TEXT',
     sent_to_homeowner_at: 'TEXT',
     sent_to_insurer_at: 'TEXT',
+  });
+  ensureColumns(db, 'materials', {
+    suggested_product: 'TEXT',
+    suggested_exposure: 'TEXT',
+    suggested_length: 'TEXT',
   });
 }
 
@@ -441,6 +450,7 @@ export function packetDetail(db, idOrShort) {
   const comparison = readComparison(db, row.id);
   const progress = buildProgress(packet, authorizations);
   packet.progress = progress;
+  Object.assign(packet, checklistReadiness(checklist));
   return {
     packet,
     checklist,
@@ -775,6 +785,10 @@ function emptyMaterials() {
     shingle_exposure: '',
     shingle_length: '',
     shingle_type: '',
+    suggested_product: '',
+    suggested_exposure: '',
+    suggested_length: '',
+    shingle_comparison: shingleComparison({}),
     updated_at: '',
   };
 }
@@ -789,6 +803,10 @@ function shapeMaterials(row) {
     shingle_exposure: row.shingle_exposure || '',
     shingle_length: row.shingle_length || '',
     shingle_type: row.shingle_type || '',
+    suggested_product: row.suggested_product || '',
+    suggested_exposure: row.suggested_exposure || '',
+    suggested_length: row.suggested_length || '',
+    shingle_comparison: shingleComparison(row),
     updated_at: row.updated_at || '',
   };
 }
@@ -802,8 +820,9 @@ export function saveMaterials(db, packetId, fields, actor) {
   const availability = ITEL_AVAILABILITY.some((item) => item.id === fields.itel_availability) ? fields.itel_availability : '';
   db.prepare(
     `INSERT INTO materials (
-      packet_id, itel_report_number, itel_product, itel_availability, shingle_exposure, shingle_length, shingle_type, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      packet_id, itel_report_number, itel_product, itel_availability, shingle_exposure, shingle_length, shingle_type,
+      suggested_product, suggested_exposure, suggested_length, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(packet_id) DO UPDATE SET
       itel_report_number = excluded.itel_report_number,
       itel_product = excluded.itel_product,
@@ -811,6 +830,9 @@ export function saveMaterials(db, packetId, fields, actor) {
       shingle_exposure = excluded.shingle_exposure,
       shingle_length = excluded.shingle_length,
       shingle_type = excluded.shingle_type,
+      suggested_product = excluded.suggested_product,
+      suggested_exposure = excluded.suggested_exposure,
+      suggested_length = excluded.suggested_length,
       updated_at = excluded.updated_at`
   ).run(
     packetId,
@@ -820,6 +842,9 @@ export function saveMaterials(db, packetId, fields, actor) {
     fields.shingle_exposure || '',
     fields.shingle_length || '',
     fields.shingle_type || '',
+    fields.suggested_product || '',
+    fields.suggested_exposure || '',
+    fields.suggested_length || '',
     stamp
   );
   touch(db, packetId, stamp);
@@ -1529,8 +1554,9 @@ function ensureSampleExtras(db) {
       const material = spec.materials;
       db.prepare(
         `INSERT INTO materials (
-          packet_id, itel_report_number, itel_product, itel_availability, shingle_exposure, shingle_length, shingle_type, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          packet_id, itel_report_number, itel_product, itel_availability, shingle_exposure, shingle_length, shingle_type,
+          suggested_product, suggested_exposure, suggested_length, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         spec.id,
         material.itel_report_number,
@@ -1539,9 +1565,19 @@ function ensureSampleExtras(db) {
         material.shingle_exposure,
         material.shingle_length,
         material.shingle_type,
+        material.suggested_product || '',
+        material.suggested_exposure || '',
+        material.suggested_length || '',
         spec.stamp
       );
       added = true;
+    } else if (spec.materials?.suggested_exposure) {
+      const current = db.prepare('SELECT suggested_product, suggested_exposure, suggested_length FROM materials WHERE packet_id = ?').get(spec.id);
+      if (current && !current.suggested_product && !current.suggested_exposure && !current.suggested_length) {
+        db.prepare(
+          'UPDATE materials SET suggested_product = ?, suggested_exposure = ?, suggested_length = ? WHERE packet_id = ?'
+        ).run(spec.materials.suggested_product || '', spec.materials.suggested_exposure || '', spec.materials.suggested_length || '', spec.id);
+      }
     }
     if (db.prepare('SELECT COUNT(*) AS n FROM correspondence WHERE packet_id = ?').get(spec.id).n === 0) {
       const insert = db.prepare(
@@ -1718,6 +1754,9 @@ function samplePacketExtras() {
         shingle_exposure: '5"',
         shingle_length: '36"',
         shingle_type: '3-Tab (English 36")',
+        suggested_product: 'Owens Corning TruDefinition Duration (sample)',
+        suggested_exposure: '5-5/8"',
+        suggested_length: '39-3/8"',
       },
       letters: [
         {
@@ -1789,6 +1828,9 @@ function samplePacketExtras() {
         shingle_exposure: '5 5/8"',
         shingle_length: '39 3/8"',
         shingle_type: 'Architectural / Laminate (Metric 39 3/8")',
+        suggested_product: 'CertainTeed Landmark (sample)',
+        suggested_exposure: '5 5/8"',
+        suggested_length: '39 3/8"',
       },
       letters: [
         {
@@ -1853,6 +1895,9 @@ function samplePacketExtras() {
         shingle_exposure: '5 7/8"',
         shingle_length: '40"',
         shingle_type: 'Architectural / Laminate (Metric 40")',
+        suggested_product: 'GAF Timberline HDZ (sample)',
+        suggested_exposure: '5 7/8"',
+        suggested_length: '40"',
       },
       letters: [
         {
@@ -1911,6 +1956,9 @@ function samplePacketExtras() {
         shingle_exposure: '5"',
         shingle_length: '36"',
         shingle_type: '3-Tab (English 36")',
+        suggested_product: 'GAF Timberline HDZ (sample)',
+        suggested_exposure: '5-5/8"',
+        suggested_length: '39-3/8"',
       },
       letters: [
         {

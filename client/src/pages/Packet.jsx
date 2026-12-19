@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { actorLabel, copyText, formatDay, formatWhen } from '../format.js';
 import { useMeta, useRoute, useSession } from '../session.jsx';
 import { CopyLine, ErrorNote, Modal, ProgressTimeline } from '../ui.jsx';
-import { CompactFileList, ComparisonCard, ComparisonEditor, CorrespondenceDesk, DocumentGroups, HomeownerComparison, InsuranceDesk, MaterialsCard, PhotoFolder } from './Records.jsx';
+import { CompactFileList, ComparisonCard, ComparisonEditor, CorrespondenceDesk, CorrespondenceList, DocumentGroups, HomeownerComparison, InsuranceDesk, MaterialsCard, PhotoFolder } from './Records.jsx';
 
 const TABS = {
   contractor: [
@@ -14,9 +14,10 @@ const TABS = {
   ],
   homeowner: [],
   pro: [
-    ['packet', 'Packet'],
-    ['work', 'Your work'],
-    ['activity', 'Activity'],
+    ['overview', 'Overview'],
+    ['checklist', 'Inspection'],
+    ['files', 'Files'],
+    ['letters', 'Letters'],
   ],
 };
 
@@ -101,45 +102,190 @@ export function PacketPage({ id, homeownerView, reportView = false }) {
 
   return (
     <article className="packet">
-      <header className="packet-hero">
-        <p className="kicker">
-          {packet.is_sample ? 'Sample · not a real claim' : 'Property packet'} · {packet.short_id}
-        </p>
-        <div className="hero-title">
-          <h1>{packet.address}</h1>
-          <span className="status-pill">{packet.milestone_label}</span>
-        </div>
-        <p className="lede">
-          {packet.homeowner_name} · {packet.city}, {packet.state} {packet.postal}
-        </p>
-      </header>
-
       {banner ? (
         <p className="status-ok" role="status">
           {banner}
         </p>
       ) : null}
-
-      <div className="tabs" role="tablist" aria-label="Packet sections">
-            {tabs.map(([key, label]) => (
-              <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? 'on' : ''} onClick={() => setTab(key)}>
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {active === 'overview' ? (
+      <div className="ho-page">
+        <header className="ho-top">
+          <h1>{packet.address}</h1>
+          <p className="ho-sub">
+            {packet.claim_number ? `Claim ${packet.claim_number}` : 'Claim number not added'}
+            {packet.carrier_name ? ` · ${packet.carrier_name}` : ''}
+          </p>
+          <span className="ho-status">{packet.milestone_label}</span>
+        </header>
+        <nav className="ho-tabs" role="tablist" aria-label="Packet sections">
+          {tabs.map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? 'on' : ''} onClick={() => setTab(key)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        {active === 'overview' && presentation === 'contractor' ? (
+          <>
+            <ContractorHero detail={detail} onInspect={() => setTab('checklist')} onSaved={reloadFrom} />
             <ContractorOverview detail={detail} session={session} meta={meta} onSaved={reloadFrom} />
-          ) : null}
-          {active === 'checklist' ? <ChecklistEditor detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-          {active === 'files' && presentation === 'contractor' ? (
-            <FileDesk detail={detail} session={session} meta={meta} role="contractor" onSaved={reloadFrom} />
-          ) : null}
-          {active === 'letters' ? <CorrespondenceDesk detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-          {active === 'packet' ? <PacketRead detail={detail} meta={meta} /> : null}
-          {active === 'work' ? <ProWork detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
-          {active === 'activity' ? <ActivityList detail={detail} meta={meta} /> : null}
+          </>
+        ) : null}
+        {active === 'overview' && presentation === 'pro' ? (
+          <>
+            <ProHero detail={detail} role={session.role} onInspect={() => setTab('checklist')} onLetters={() => setTab('letters')} />
+            <ProWork detail={detail} session={session} meta={meta} onSaved={reloadFrom} />
+            <ComparisonCard detail={detail} meta={meta} />
+            <AccessList detail={detail} />
+            <details className="fold">
+              <summary>Activity</summary>
+              <ActivityList detail={detail} meta={meta} plain />
+            </details>
+          </>
+        ) : null}
+        {active === 'checklist' && presentation === 'contractor' ? <ChecklistEditor detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
+        {active === 'checklist' && presentation === 'pro' ? <ProInspection detail={detail} meta={meta} /> : null}
+        {active === 'files' && presentation === 'contractor' ? (
+          <FileDesk detail={detail} session={session} meta={meta} role="contractor" onSaved={reloadFrom} />
+        ) : null}
+        {active === 'files' && presentation === 'pro' ? (
+          <div className="stack">
+            <PhotoFolder photos={detail.photos} />
+            <DocumentList title="Documents" documents={detail.documents} meta={meta} grouped showMeta />
+          </div>
+        ) : null}
+        {active === 'letters' && presentation === 'contractor' ? <CorrespondenceDesk detail={detail} session={session} meta={meta} onSaved={reloadFrom} /> : null}
+        {active === 'letters' && presentation === 'pro' ? (
+          session.role === 'public_adjuster' ? (
+            <CorrespondenceDesk detail={detail} session={session} meta={meta} onSaved={reloadFrom} />
+          ) : (
+            <section className="section">
+              <h2>Correspondence</h2>
+              <CorrespondenceList entries={detail.correspondence} />
+            </section>
+          )
+        ) : null}
+        <nav className="ho-bottom" aria-label="Packet sections">
+          {tabs.map(([key, label]) => (
+            <button key={key} type="button" className={active === key ? 'on' : ''} onClick={() => setTab(key)}>
+              <TabIcon name={key} />
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
     </article>
+  );
+}
+
+function checklistLine(packet) {
+  if (packet.checklist_complete) return 'Checklist complete — Send Report to Adjuster is unlocked for the homeowner';
+  const left = packet.checklist_left ?? 0;
+  return `${left} item${left === 1 ? '' : 's'} left before homeowner can send report`;
+}
+
+function ContractorHero({ detail, onInspect, onSaved }) {
+  const packet = detail.packet;
+  const complete = Boolean(packet.checklist_complete);
+  const [copied, setCopied] = useState(false);
+
+  async function share() {
+    const ok = await copyText(packet.share_url || `${window.location.origin}/h/${packet.short_id}`);
+    setCopied(ok);
+    if (ok) onSaved(detail, 'Homeowner link copied.');
+  }
+
+  return (
+    <section className={complete ? 'ho-hero' : 'ho-hero preparing'}>
+      <span className="ho-hero-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" />
+        </svg>
+      </span>
+      <h2>{complete ? 'Packet Ready for Homeowner' : `${packet.checklist_done || 0} of ${packet.checklist_total || 0} Items Complete`}</h2>
+      <p>{complete ? 'The inspection checklist is complete. The homeowner can send the report.' : 'Finish the inspection checklist before the homeowner can send the report.'}</p>
+      <button className="ho-hero-btn" type="button" onClick={complete ? share : onInspect}>
+        {complete ? (copied ? 'Homeowner link copied' : 'Share Homeowner Link') : 'Go to Inspection'}
+      </button>
+    </section>
+  );
+}
+
+function gapCallout(detail) {
+  const gap = detail.deltas?.rcv_carrier_vs_contractor;
+  const money =
+    gap == null
+      ? ''
+      : `${gap < 0 ? '−' : gap > 0 ? '+' : ''}${Math.abs(gap).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })} gap`;
+  const mismatch = detail.materials?.shingle_comparison?.mismatch ? 'ITEL mismatch' : '';
+  return [money, mismatch].filter(Boolean).join(' · ') || 'Comparison figures are on this packet.';
+}
+
+function ProHero({ detail, role, onInspect, onLetters }) {
+  const { go } = useRoute();
+  const packet = detail.packet;
+  const squares = detail.comparison?.measurement?.squares;
+  const rcv = detail.comparison?.contractor?.rcv;
+  const copy = {
+    public_adjuster: {
+      title: 'Claim Packet Ready for Review',
+      line: gapCallout(detail),
+      action: 'Review Findings & ITEL',
+      onAction: onInspect,
+    },
+    appraiser: {
+      title: 'Appraisal Packet Ready',
+      line: `${squares != null ? `${squares} sq measured` : 'Squares not recorded'}${rcv != null ? ` · $${Number(rcv).toLocaleString('en-US')} contractor RCV` : ''}${detail.materials?.shingle_comparison?.mismatch ? ' · ITEL mismatch' : ''}`,
+      action: 'Review Scope & Measurements',
+      onAction: onInspect,
+    },
+    attorney: {
+      title: 'Dispute Packet Ready',
+      line: `${detail.correspondence?.length || 0} correspondence ${detail.correspondence?.length === 1 ? 'entry' : 'entries'} · ${packet.milestone_label}`,
+      action: 'Review Packet & Correspondence',
+      onAction: onLetters,
+    },
+  }[role] || {
+    title: 'Claim Packet Ready for Review',
+    line: gapCallout(detail),
+    action: 'Review Findings & ITEL',
+    onAction: onInspect,
+  };
+
+  return (
+    <section className="ho-hero pro">
+      <span className="ho-hero-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm7 1.5V8h3.5" />
+        </svg>
+      </span>
+      <h2>{copy.title}</h2>
+      <p>{copy.line}</p>
+      <button className="ho-hero-btn" type="button" onClick={copy.onAction}>
+        {copy.action}
+      </button>
+      <button className="ho-hero-link" type="button" onClick={() => go(packet.print_path)}>
+        Export Packet PDF
+      </button>
+    </section>
+  );
+}
+
+function ProInspection({ detail, meta }) {
+  return (
+    <div className="stack">
+      <MaterialsCard detail={detail} meta={meta} />
+      <section className="section">
+        <h2>Inspection findings</h2>
+        <p className="disclaimer micro">{detail.disclaimer}</p>
+        {detail.packet.measurement_notes ? <p className="preserve">{detail.packet.measurement_notes}</p> : <p className="muted">No additional measurement notes have been transcribed.</p>}
+      </section>
+      {detail.checklist.map((item) => (
+        <section key={item.key} className="section">
+          <h2>{item.title}</h2>
+          <p className={`status-pill status-${item.status}`}>{meta.check_status.find((status) => status.id === item.status)?.label}</p>
+          {item.notes ? <p className="preserve">{item.notes}</p> : <p className="muted">No note.</p>}
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -234,6 +380,7 @@ function ContractorOverview({ detail, session, meta, onSaved }) {
 
   return (
     <div className="stack">
+      <p className="ho-status checklist-gate">{checklistLine(packet)}</p>
       <ProgressTimeline progress={packet.progress} compact />
       {packet.milestone === 'inspection' ? (
         <button className="btn btn-primary" type="button" disabled={busy} onClick={() => move('packet_ready')}>
@@ -332,6 +479,7 @@ function ContractorOverview({ detail, session, meta, onSaved }) {
 function ChecklistEditor({ detail, session, meta, onSaved }) {
   return (
     <div className="stack">
+      <p className="ho-status checklist-gate">{checklistLine(detail.packet)}</p>
       <MaterialsCard detail={detail} session={session} meta={meta} editing onSaved={onSaved} />
       <MeasurementNotes detail={detail} session={session} onSaved={onSaved} />
       <p className="hint">Save each section when the note is ready.</p>
@@ -596,80 +744,6 @@ function DocumentList({ documents, title = 'Files', meta, grouped = false, showM
   );
 }
 
-function PacketRead({ detail, meta }) {
-  return (
-    <div className="stack">
-      <ComparisonCard detail={detail} meta={meta} />
-      <MaterialsCard detail={detail} meta={meta} />
-      <section className="section">
-        <h2>Inspection findings</h2>
-        <p className="disclaimer micro">{detail.disclaimer}</p>
-        {detail.packet.measurement_notes ? (
-          <>
-            <h3>Measurement notes</h3>
-            <p className="preserve">{detail.packet.measurement_notes}</p>
-          </>
-        ) : (
-          <p className="muted">No additional measurement notes have been transcribed.</p>
-        )}
-      </section>
-      {detail.checklist.map((item) => (
-        <section key={item.key} className="section">
-          <h2>{item.title}</h2>
-          <p className={`status-pill status-${item.status}`}>{meta.check_status.find((s) => s.id === item.status)?.label}</p>
-          {item.notes ? <p className="preserve">{item.notes}</p> : <p className="muted">No note.</p>}
-        </section>
-      ))}
-      <PhotoFolder photos={detail.photos} />
-      <DocumentList title="Documents" documents={detail.documents} meta={meta} grouped showMeta />
-      <AccessList detail={detail} />
-    </div>
-  );
-}
-
-function Summary({ detail }) {
-  const { session } = useSession();
-  const { go } = useRoute();
-  const [error, setError] = useState('');
-
-  async function download() {
-    setError('');
-    try {
-      const manifest = await api(`/api/packets/${detail.packet.id}/manifest.json?download=1`, { session });
-      const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `claimpacket-${detail.packet.short_id}.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  return (
-    <div className="stack">
-      <section className="section">
-        <h2>Packet summary</h2>
-        <p className="hint">Print this page or download the JSON manifest to drop the file back into AccuLynx, JobNimbus, or another CRM.</p>
-        <div className="actions">
-          <button className="btn btn-primary" type="button" onClick={() => go(detail.packet.print_path)}>
-            Open printable view
-          </button>
-          <button className="btn btn-ghost" type="button" onClick={download}>
-            Download JSON manifest
-          </button>
-        </div>
-        <ErrorNote>{error}</ErrorNote>
-      </section>
-      <SummaryBody detail={detail} />
-    </div>
-  );
-}
-
 export function SummaryBody({ detail, showInternals = true }) {
   const meta = useMeta();
   const { packet } = detail;
@@ -897,8 +971,12 @@ function reportBody(detail, claim) {
     'This note is from me, the homeowner. It gathers the inspection notes, roof measurements, comparison figures, photos, and file names already on my packet.',
     '',
     materials.shingle_exposure || materials.shingle_length
-      ? `Shingle size: ${materials.shingle_exposure || '—'} exposure, ${materials.shingle_length || '—'} overall length.`
+      ? `Existing shingle: ${materials.shingle_exposure || '—'} exposure, ${materials.shingle_length || '—'} overall length.`
       : '',
+    materials.suggested_product || materials.suggested_exposure || materials.suggested_length
+      ? `ITEL suggested repair: ${materials.suggested_product || 'product not named'}, ${materials.suggested_exposure || '—'} exposure, ${materials.suggested_length || '—'} overall length.`
+      : '',
+    materials.shingle_comparison?.callout || '',
     comparison.measurement?.squares != null ? `Roof size: ${comparison.measurement.squares} sq measured, ${comparison.carrier?.squares ?? '—'} sq allowed.` : '',
     deltas.squares_carrier_vs_measurement != null ? `Roof size gap: ${deltas.squares_carrier_vs_measurement} sq.` : '',
     comparison.contractor?.rcv != null ? `Repair total: $${comparison.contractor.rcv} contractor, $${comparison.carrier?.rcv ?? '—'} insurer.` : '',
@@ -933,7 +1011,7 @@ function HomeownerView({ detail, meta, session, onSaved, reportView }) {
           {detail.packet.claim_number ? `Claim ${detail.packet.claim_number}` : 'Claim number not added'}
           {detail.packet.carrier_name ? ` · ${detail.packet.carrier_name}` : ''}
         </p>
-        <span className="ho-status">{homeownerStatus(detail.packet)}</span>
+        <span className="ho-status">{homeownerStatus(detail)}</span>
       </header>
       <nav className="ho-tabs" role="tablist" aria-label="Homeowner sections">
         {HOMEOWNER_TABS.map(([key, label]) => (
@@ -964,8 +1042,10 @@ function HomeownerView({ detail, meta, session, onSaved, reportView }) {
 function TabIcon({ name }) {
   const paths = {
     overview: 'M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-5H10v5H5a1 1 0 0 1-1-1z',
+    checklist: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
     report: 'M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm7 1.5V8h3.5',
     files: 'M4 7h6l2 2h8v10H4z',
+    letters: 'M4 6h16v12H4zM4 7l8 6 8-6',
     help: 'M12 21a9 9 0 1 0-9-9 9 9 0 0 0 9 9zm0-13a2.4 2.4 0 0 1 1.6 4.2c-.5.4-.8.8-.8 1.4V14M12 17h.01',
   };
   return (
@@ -978,20 +1058,31 @@ function TabIcon({ name }) {
 function HomeownerOverview({ detail, meta, onSend, onHelp, onReport }) {
   const packet = detail.packet;
   const sent = Boolean(packet.sent_to_insurer_at);
+  const ready = Boolean(packet.checklist_complete);
+  const locked = !sent && !ready;
   const contractor = contractorOnPacket(detail);
+  const done = packet.checklist_done || 0;
+  const total = packet.checklist_total || 0;
   return (
     <div className="stack">
-      <section className="ho-hero">
+      <section className={locked ? 'ho-hero preparing' : 'ho-hero'}>
         <span className="ho-hero-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" />
           </svg>
         </span>
-        <h2>{sent ? 'Report Sent to Adjuster' : 'Your Claim Report is Ready'}</h2>
-        <p>Includes your inspection, roof measurements, comparison, and all photos.</p>
-        <button className="ho-hero-btn" type="button" onClick={onSend}>
+        <h2>{sent ? 'Report Sent to Adjuster' : ready ? 'Your Claim Report is Ready' : 'Your Report Is Being Prepared'}</h2>
+        {locked ? (
+          <p>
+            {done} of {total} inspection items complete — your contractor is finishing up your documentation
+          </p>
+        ) : (
+          <p>Includes your inspection, roof measurements, comparison, and all photos.</p>
+        )}
+        <button className="ho-hero-btn" type="button" disabled={locked} onClick={onSend}>
           Send Report to Adjuster
         </button>
+        {locked ? <p className="ho-hero-note">Unlocks automatically once your contractor finishes the packet</p> : null}
         <button className="ho-hero-link" type="button" onClick={onReport}>
           Preview report
         </button>
@@ -1036,7 +1127,6 @@ function HomeownerFiles({ detail, meta, session, onSaved }) {
 
 function HomeownerReport({ detail, meta }) {
   const packet = detail.packet;
-  const materials = detail.materials || {};
   return (
     <article className="stack ho-report">
       <div className="actions no-print">
@@ -1068,24 +1158,9 @@ function HomeownerReport({ detail, meta }) {
         </dl>
         <p className="disclaimer micro">You send this report. It records inspection facts and file names. It is not a coverage opinion or legal advice.</p>
       </section>
+      <MaterialsCard detail={detail} meta={meta} />
       <section className="ho-card">
-        <h2>Inspection and shingle size</h2>
-        <div className="shingle-hero">
-          <div>
-            <span>Shingle exposure</span>
-            <strong>{materials.shingle_exposure || '—'}</strong>
-          </div>
-          <div>
-            <span>Overall length</span>
-            <strong>{materials.shingle_length || '—'}</strong>
-          </div>
-        </div>
-        <p>
-          {materials.shingle_type || 'Shingle type not recorded'}
-          {materials.itel_report_number ? ` · ITEL ${materials.itel_report_number}` : ''}
-          {materials.itel_product ? ` · ${materials.itel_product}` : ''}
-          {materials.itel_availability_label ? ` · ${materials.itel_availability_label}` : ''}
-        </p>
+        <h2>Inspection notes</h2>
         <ul className="file-list">
           {detail.checklist.map((item) => (
             <li key={item.key}>
@@ -1189,9 +1264,10 @@ function SendReportSheet({ open, detail, session, onSaved, onClose, onOpenReport
           </button>
         </div>
         {packet.sent_to_insurer_at ? <p className="status-ok">Marked as sent · {formatWhen(packet.sent_to_insurer_at)}</p> : null}
-        <button className={`btn btn-block ${askMark && !packet.sent_to_insurer_at ? 'btn-primary' : 'btn-ghost'}`} type="button" disabled={busy} onClick={markSent}>
+        <button className={`btn btn-block ${askMark && !packet.sent_to_insurer_at ? 'btn-primary' : 'btn-ghost'}`} type="button" disabled={busy || (!packet.sent_to_insurer_at && !packet.checklist_complete)} onClick={markSent}>
           {busy ? 'Saving…' : 'Mark as Sent to Adjuster'}
         </button>
+        {!packet.sent_to_insurer_at && !packet.checklist_complete ? <p className="hint">Unlocks automatically once your contractor finishes the packet</p> : null}
         {askMark && !packet.sent_to_insurer_at ? <p className="hint">After the email opens, tap Mark as Sent to Adjuster to record it on your packet.</p> : null}
         <details className="sum-more">
           <summary>Edit subject or copy</summary>
@@ -1209,12 +1285,14 @@ function SendReportSheet({ open, detail, session, onSaved, onClose, onOpenReport
   );
 }
 
-function homeownerStatus(packet) {
+function homeownerStatus(detail) {
+  const packet = detail.packet || detail;
   const steps = packet.progress?.steps || [];
   const escalated = steps.find((step) => step.key === 'escalated');
   const sent = steps.find((step) => step.key === 'sent_to_insurer');
   if (escalated?.done) return 'Shared with a professional';
-  if (sent?.done) return 'Sent to insurer';
+  if (sent?.done || packet.sent_to_insurer_at) return 'Sent to insurer';
+  if (!packet.checklist_complete) return 'Being prepared';
   return 'Ready to send';
 }
 
@@ -1234,9 +1312,10 @@ function HomeownerNext({ detail, session, onSaved, onOpenSend }) {
         <p className="kicker">Step 1</p>
         <h3>Send your packet to your insurance company</h3>
         <p className="hint">You send this report to your adjuster from the button on Overview.</p>
-        <button className="btn btn-primary" type="button" onClick={onOpenSend}>
+        <button className="btn btn-primary" type="button" disabled={!sent && !packet.checklist_complete} onClick={onOpenSend}>
           Send Report to Adjuster
         </button>
+        {!sent && !packet.checklist_complete ? <p className="hint">Unlocks automatically once your contractor finishes the packet</p> : null}
         {sent ? <p className="status-ok">Marked as sent · {formatWhen(packet.sent_to_insurer_at)}</p> : null}
       </section>
       <section className="ho-card">

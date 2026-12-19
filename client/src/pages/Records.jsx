@@ -710,30 +710,87 @@ export function CorrespondenceList({ entries }) {
   );
 }
 
+function ShingleSide({ label, value }) {
+  return (
+    <div>
+      <span>{label}</span>
+      <strong>{value || '—'}</strong>
+    </div>
+  );
+}
+
+function ShingleCompareRow({ label, side }) {
+  const match = side?.match;
+  return (
+    <div className="shingle-compare-row">
+      <div className="shingle-compare-head">
+        <span>{label}</span>
+        {match === true ? <strong className="gap-pill zero">Match</strong> : null}
+        {match === false ? <strong className="gap-pill apart">Mismatch {side.delta_label}</strong> : null}
+        {match == null ? <strong className="gap-pill pending">Not compared</strong> : null}
+      </div>
+      <div className="shingle-compare-grid">
+        <ShingleSide label="Existing shingle" value={side?.existing} />
+        <ShingleSide label="ITEL suggested repair" value={side?.suggested} />
+      </div>
+    </div>
+  );
+}
+
+export function ShingleComparison({ materials }) {
+  const comparison = materials?.shingle_comparison;
+  if (!comparison?.compared && !materials?.suggested_product && !materials?.suggested_exposure && !materials?.suggested_length) {
+    return (
+      <div className="shingle-hero">
+        <div>
+          <span>Existing exposure</span>
+          <strong>{materials?.shingle_exposure || '—'}</strong>
+        </div>
+        <div>
+          <span>Existing overall length</span>
+          <strong>{materials?.shingle_length || '—'}</strong>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="shingle-compare">
+      {materials?.suggested_product ? (
+        <p className="shingle-type">
+          Suggested repair shingle · {materials.suggested_product}
+        </p>
+      ) : (
+        <p className="muted">Suggested repair shingle not recorded.</p>
+      )}
+      <ShingleCompareRow label="Exposure" side={comparison?.exposure} />
+      <ShingleCompareRow label="Overall length" side={comparison?.length} />
+      {comparison?.callout ? <p className="callout shingle-callout">{comparison.callout}</p> : null}
+    </div>
+  );
+}
+
 export function MaterialsCard({ detail, session, meta, onSaved, editing = false, onEdit }) {
   const materials = detail.materials || {};
   const files = detail.documents.filter((doc) => doc.kind === 'itel_report');
-  const filled = materials.shingle_exposure || materials.shingle_length || materials.itel_report_number || materials.itel_product || files.length;
+  const filled =
+    materials.shingle_exposure ||
+    materials.shingle_length ||
+    materials.suggested_exposure ||
+    materials.suggested_length ||
+    materials.itel_report_number ||
+    materials.itel_product ||
+    files.length;
 
   return (
     <section className="section materials-card">
-      <h2>ITEL report and shingle size</h2>
+      <h2>ITEL & Shingle Measurements</h2>
       <p className="hint micro">{meta.materials_note}</p>
       {filled ? (
         <>
-          <div className="shingle-hero">
-            <div>
-              <span>Shingle exposure</span>
-              <strong>{materials.shingle_exposure || '—'}</strong>
-            </div>
-            <div>
-              <span>Overall length</span>
-              <strong>{materials.shingle_length || '—'}</strong>
-            </div>
-          </div>
+          <ShingleComparison materials={materials} />
           <p className="shingle-type">{materials.shingle_type || 'Shingle type not recorded'}</p>
           <p>
-            {materials.itel_report_number ? <strong>ITEL {materials.itel_report_number}</strong> : 'ITEL report number not recorded'}
+            {materials.itel_report_number ? <strong>{/^itel[\s-]/i.test(materials.itel_report_number) ? materials.itel_report_number : `ITEL ${materials.itel_report_number}`}</strong> : 'ITEL report number not recorded'}
             {materials.itel_product ? ` · ${materials.itel_product}` : ''}
           </p>
           {materials.itel_availability_label ? <p className={`avail avail-${materials.itel_availability}`}>{materials.itel_availability_label}</p> : null}
@@ -815,9 +872,15 @@ function MaterialsEditor({ detail, session, meta, onSaved }) {
   return (
     <form className="stack materials-form" onSubmit={save}>
       <div className="form-grid">
-        <SuggestField label="Shingle exposure" value={form.shingle_exposure} options={meta.shingle_exposures} listId="shingle-exposures" onChange={(value) => set('shingle_exposure', value)} />
-        <SuggestField label="Overall shingle length" value={form.shingle_length} options={meta.shingle_lengths} listId="shingle-lengths" onChange={(value) => set('shingle_length', value)} />
+        <SuggestField label="Existing exposure" value={form.shingle_exposure} options={meta.shingle_exposures} listId="shingle-exposures" onChange={(value) => set('shingle_exposure', value)} />
+        <SuggestField label="Existing overall length" value={form.shingle_length} options={meta.shingle_lengths} listId="shingle-lengths" onChange={(value) => set('shingle_length', value)} />
         <SuggestField label="Shingle type / sizing" value={form.shingle_type} options={meta.shingle_types} listId="shingle-types" onChange={(value) => set('shingle_type', value)} />
+        <label className="field">
+          <span>Suggested repair shingle</span>
+          <input value={form.suggested_product || ''} onChange={(event) => set('suggested_product', event.target.value)} />
+        </label>
+        <SuggestField label="Suggested exposure" value={form.suggested_exposure} options={meta.shingle_exposures} listId="suggested-exposures" onChange={(value) => set('suggested_exposure', value)} />
+        <SuggestField label="Suggested overall length" value={form.suggested_length} options={meta.shingle_lengths} listId="suggested-lengths" onChange={(value) => set('suggested_length', value)} />
         <label className="field">
           <span>ITEL report #</span>
           <input value={form.itel_report_number || ''} onChange={(event) => set('itel_report_number', event.target.value)} />
